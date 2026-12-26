@@ -1,23 +1,23 @@
 {
   "schema": "agy-market/catalog/v1",
-  "generatedAt": "2026-12-26T09:57:39.994Z",
+  "generatedAt": "2026-12-26T14:04:41.083Z",
   "syncedFrom": "github",
   "syncStats": {
     "candidates": 1500,
-    "verified": 1491,
+    "verified": 1492,
     "preservedFallback": 0,
-    "skippedNonPlugin": 9,
+    "skippedNonPlugin": 7,
     "discovery": {
-      "seeds": 1489,
-      "repoSearch": 918,
+      "seeds": 1490,
+      "repoSearch": 903,
       "codeSearch": 0,
-      "npm": 5
+      "npm": 6
     },
-    "apiRequests": 574,
+    "apiRequests": 575,
     "rateLimited": false,
     "authenticated": true
   },
-  "count": 1490,
+  "count": 1492,
   "categories": {
     "database": {
       "zh": "数据库",
@@ -78,7 +78,7 @@
       "npm": null,
       "github": "WhiteBr1ck/agy-powertools",
       "version": "2.20.23",
-      "stars": 7432,
+      "stars": 7437,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/WhiteBr1ck/agy-powertools/main/assets/logo.svg",
       "keywords": [
@@ -140,7 +140,7 @@
       "npm": "agy-fast",
       "github": "INK-Q/agy-fast",
       "version": "0.4.0",
-      "stars": 6359,
+      "stars": 6367,
       "downloads": 14369,
       "icon": "https://raw.githubusercontent.com/INK-Q/agy-fast/main/assets/logo.svg",
       "keywords": [
@@ -373,7 +373,7 @@
       },
       "npm": "agy-market",
       "github": "Yawanaika/agy-market",
-      "version": "1.0.3",
+      "version": "1.1.1",
       "stars": 5,
       "downloads": 1225,
       "icon": "https://raw.githubusercontent.com/Yawanaika/agy-market/main/assets/logo.svg",
@@ -420,8 +420,13 @@
         "network",
         "fs-read",
         "fs-write",
+        "credentials",
         "mcp-server",
         "mcp-app"
+      ],
+      "capabilityRedLines": [
+        "Executes shell commands and makes network connections / 可执行本地命令并联网",
+        "Reads credentials/secrets and makes network connections / 读取凭据或密钥并具备联网能力"
       ],
       "addedAt": "2026-12-10",
       "source": {
@@ -449,7 +454,7 @@
       },
       "npm": "agy-dbtool",
       "github": "Yawanaika/agy-dbtool",
-      "version": "1.0.3",
+      "version": "1.1.1",
       "stars": 1,
       "downloads": 1119,
       "icon": "https://raw.githubusercontent.com/Yawanaika/agy-dbtool/main/assets/logo.svg",
@@ -536,7 +541,7 @@
       },
       "npm": "agy-sshtool",
       "github": "Yawanaika/agy-sshtool",
-      "version": "1.0.4",
+      "version": "1.1.1",
       "stars": 1,
       "downloads": 1338,
       "icon": "https://raw.githubusercontent.com/Yawanaika/agy-sshtool/main/assets/logo.svg",
@@ -624,7 +629,7 @@
       "npm": null,
       "github": "addyosmani/agent-skills",
       "version": "0.6.21",
-      "stars": 126801,
+      "stars": 126827,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/110953?v=4&s=96",
       "keywords": [
@@ -673,7 +678,7 @@
       "npm": null,
       "github": "K-Dense-AI/scientific-agent-skills",
       "version": "2.72.0",
-      "stars": 61776,
+      "stars": 61805,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/238572432?v=4&s=96",
       "keywords": [
@@ -726,7 +731,7 @@
       "npm": "visual-explainer",
       "github": "nicobailon/visual-explainer",
       "version": "0.16.0",
-      "stars": 11940,
+      "stars": 11941,
       "downloads": 3556,
       "icon": "https://avatars.githubusercontent.com/u/2958133?v=4&s=96",
       "keywords": [
@@ -784,7 +789,7 @@
       "npm": "explainer-video",
       "github": "doorlessai/explainer-video",
       "version": "4.0.0",
-      "stars": 6567,
+      "stars": 6620,
       "downloads": 193,
       "icon": "https://raw.githubusercontent.com/doorlessai/explainer-video/main/docs/logo.svg",
       "keywords": [
@@ -860,7 +865,7 @@
       "npm": null,
       "github": "RMvdesi/obsidian-prism",
       "version": "1.1.3",
-      "stars": 6306,
+      "stars": 6315,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/RMvdesi/obsidian-prism/main/assets/logo.svg",
       "keywords": [
@@ -905,7 +910,7 @@
       "npm": null,
       "github": "Nanako0129/sepia",
       "version": "0.14.0",
-      "stars": 4151,
+      "stars": 4152,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/44753291?v=4&s=96",
       "keywords": [
@@ -952,8 +957,8 @@
       },
       "npm": null,
       "github": "elvisc06/antigravity-context-viewer",
-      "version": "1.1.87",
-      "stars": 4049,
+      "version": "1.1.91",
+      "stars": 4079,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/elvisc06/antigravity-context-viewer/main/assets/logo.png",
       "screenshots": [
@@ -1026,7 +1031,7 @@
       "npm": null,
       "github": "huytieu/COG-second-brain",
       "version": "3.23.0",
-      "stars": 1621,
+      "stars": 1622,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/10217502?v=4&s=96",
       "keywords": [
@@ -1082,7 +1087,7 @@
       "npm": null,
       "github": "yuhuan-dev/antigravity-usage-monitor",
       "version": "1.6.6",
-      "stars": 1382,
+      "stars": 1384,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/yuhuan-dev/antigravity-usage-monitor/main/assets/logo.svg",
       "screenshots": [
@@ -1146,7 +1151,7 @@
       "npm": null,
       "github": "jame581/GodotPrompter",
       "version": "1.18.1",
-      "stars": 1090,
+      "stars": 1091,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/21112138?v=4&s=96",
       "keywords": [
@@ -1205,7 +1210,7 @@
       "npm": null,
       "github": "indranilbanerjee/digital-marketing-pro",
       "version": "3.48.0",
-      "stars": 1052,
+      "stars": 1053,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/1857369?v=4&s=96",
       "keywords": [
@@ -1272,7 +1277,7 @@
       "npm": null,
       "github": "Fanch-hui/agy-lab",
       "version": "1.4.3",
-      "stars": 956,
+      "stars": 957,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/261723985?v=4&s=96",
       "keywords": [
@@ -1308,7 +1313,7 @@
       "npm": null,
       "github": "gosuda/The-Dalcom-Skills",
       "version": "3.1.0",
-      "stars": 944,
+      "stars": 945,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/171768281?v=4&s=96",
       "keywords": [
@@ -1359,7 +1364,7 @@
       "npm": null,
       "github": "GoogleCloudPlatform/knowledge-compiler",
       "version": "1.4.6",
-      "stars": 747,
+      "stars": 812,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/GoogleCloudPlatform/knowledge-compiler/main/assets/logo.svg",
       "keywords": [
@@ -1462,7 +1467,7 @@
       "npm": null,
       "github": "evanca/flutter-ai-rules",
       "version": null,
-      "stars": 687,
+      "stars": 686,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/33544598?v=4&s=96",
       "keywords": [
@@ -1553,14 +1558,14 @@
       },
       "npm": null,
       "github": "Lumidarin/agy-capsule",
-      "version": "2.0.0",
-      "stars": 581,
+      "version": "2.0.1",
+      "stars": 583,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/Lumidarin/agy-capsule/main/agy-capsule/logo.svg",
       "screenshots": [
         "https://raw.githubusercontent.com/Lumidarin/agy-capsule/main/assets/readme/models.gif",
         "https://raw.githubusercontent.com/Lumidarin/agy-capsule/main/assets/readme/usage.png",
-        "https://raw.githubusercontent.com/Lumidarin/agy-capsule/main/assets/readme/gemini-pet.gif"
+        "https://raw.githubusercontent.com/Lumidarin/agy-capsule/v2.0.0/assets/readme/gemini-pet.gif"
       ],
       "keywords": [
         "antigravity",
@@ -1700,7 +1705,7 @@
       "npm": null,
       "github": "ZSeven-W/craft-flow",
       "version": "0.5.8",
-      "stars": 477,
+      "stars": 479,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/ZSeven-W/craft-flow/main/assets/logo.svg",
       "keywords": [
@@ -1759,7 +1764,7 @@
       "npm": null,
       "github": "iliaoke/AntiGravity-Unlocked",
       "version": "1.2.0",
-      "stars": 473,
+      "stars": 475,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/104013620?v=4&s=96",
       "keywords": [
@@ -1812,8 +1817,8 @@
       },
       "npm": null,
       "github": "zou172866/Antigravity-agy-dart",
-      "version": "1.22.16",
-      "stars": 444,
+      "version": "1.22.17",
+      "stars": 447,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/zou172866/Antigravity-agy-dart/main/assets/logo.svg",
       "screenshots": [
@@ -1935,7 +1940,7 @@
       "npm": "cospan",
       "github": "keli-wen/cospan",
       "version": "0.2.6",
-      "stars": 344,
+      "stars": 345,
       "downloads": 1432,
       "icon": "https://avatars.githubusercontent.com/u/103916249?v=4&s=96",
       "screenshots": [
@@ -2240,6 +2245,55 @@
       }
     },
     {
+      "id": "agy-max",
+      "name": "agy-max",
+      "displayName": "Antigravity Max",
+      "owner": "wangbingnan136",
+      "url": "https://github.com/wangbingnan136/agy-max",
+      "categories": [
+        "memory",
+        "ui",
+        "productivity"
+      ],
+      "description": {
+        "zh": "All-in-one flagship workbench for Antigravity 2.0: built-in agy-fast accelerator, multilingual UI, Codex-style search/Git/goals workflow, Prism optics, context telemetry, multi-account switcher, and no-TUN proxy.",
+        "en": "All-in-one flagship workbench for Antigravity 2.0: built-in agy-fast accelerator, multilingual UI, Codex-style search/Git/goals workflow, Prism optics, context telemetry, multi-account switcher, and no-TUN proxy."
+      },
+      "npm": null,
+      "github": "wangbingnan136/agy-max",
+      "version": "1.7.0",
+      "stars": 259,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/wangbingnan136/agy-max/main/assets/logo.svg",
+      "keywords": [
+        "agy",
+        "ai-coding",
+        "antigravity",
+        "codex",
+        "developer-tools",
+        "electron",
+        "gemini",
+        "google-antigravity"
+      ],
+      "components": {
+        "hasLogo": true,
+        "rules": [
+          "rules/AGENTS.md"
+        ],
+        "skills": [
+          "agy-max"
+        ]
+      },
+      "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "agy-beautify",
       "name": "agy-beautify",
       "displayName": "AGY Beautify",
@@ -2290,55 +2344,6 @@
         "mcp-server",
         "hooks"
       ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "agy-max",
-      "name": "agy-max",
-      "displayName": "Antigravity Max",
-      "owner": "wangbingnan136",
-      "url": "https://github.com/wangbingnan136/agy-max",
-      "categories": [
-        "memory",
-        "ui",
-        "productivity"
-      ],
-      "description": {
-        "zh": "All-in-one flagship workbench for Antigravity 2.0: built-in agy-fast accelerator, multilingual UI, Codex-style search/Git/goals workflow, Prism optics, context telemetry, multi-account switcher, and no-TUN proxy.",
-        "en": "All-in-one flagship workbench for Antigravity 2.0: built-in agy-fast accelerator, multilingual UI, Codex-style search/Git/goals workflow, Prism optics, context telemetry, multi-account switcher, and no-TUN proxy."
-      },
-      "npm": null,
-      "github": "wangbingnan136/agy-max",
-      "version": "1.7.0",
-      "stars": 258,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/wangbingnan136/agy-max/main/assets/logo.svg",
-      "keywords": [
-        "agy",
-        "ai-coding",
-        "antigravity",
-        "codex",
-        "developer-tools",
-        "electron",
-        "gemini",
-        "google-antigravity"
-      ],
-      "components": {
-        "hasLogo": true,
-        "rules": [
-          "rules/AGENTS.md"
-        ],
-        "skills": [
-          "agy-max"
-        ]
-      },
       "addedAt": "2026-12-10",
       "source": {
         "id": "github-sync",
@@ -2773,7 +2778,7 @@
       "npm": null,
       "github": "wanwandegit/antigravity-colab-monitor",
       "version": "0.7.1",
-      "stars": 165,
+      "stars": 167,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/wanwandegit/antigravity-colab-monitor/main/assets/logo.svg",
       "components": {
@@ -2889,7 +2894,7 @@
       "npm": null,
       "github": "franksde/agy-hud",
       "version": "0.1.25",
-      "stars": 157,
+      "stars": 158,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/24411299?v=4&s=96",
       "keywords": [
@@ -3194,8 +3199,8 @@
       },
       "npm": null,
       "github": "LeisureLake/agy-hakimipara",
-      "version": "4.7.0",
-      "stars": 122,
+      "version": "4.8.0",
+      "stars": 125,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/LeisureLake/agy-hakimipara/main/assets/author-avatar.jpg",
       "keywords": [
@@ -3231,45 +3236,6 @@
         "mcp-server",
         "mcp-app",
         "hooks"
-      ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "antigravity-monitor",
-      "name": "antigravity-monitor",
-      "displayName": "Monitor",
-      "owner": "super-juejue",
-      "url": "https://github.com/super-juejue/antigravity_monitor_mcp",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "Monitor local Antigravity Desktop usage: token consumption, cache hit rates, model breakdown, active sessions, subagent rollups, tool calls, and local storage.",
-        "en": "Monitor local Antigravity Desktop usage: token consumption, cache hit rates, model breakdown, active sessions, subagent rollups, tool calls, and local storage."
-      },
-      "npm": null,
-      "github": "super-juejue/antigravity_monitor_mcp",
-      "version": "0.1.0",
-      "stars": 121,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/super-juejue/antigravity_monitor_mcp/main/assets/logo.png",
-      "components": {
-        "mcpServers": [
-          "monitor"
-        ],
-        "hasLogo": true,
-        "hasMcpApp": true
-      },
-      "capabilities": [
-        "mcp-server",
-        "mcp-app"
       ],
       "addedAt": "2026-12-10",
       "source": {
@@ -3384,6 +3350,45 @@
       }
     },
     {
+      "id": "antigravity-monitor",
+      "name": "antigravity-monitor",
+      "displayName": "Monitor",
+      "owner": "super-juejue",
+      "url": "https://github.com/super-juejue/antigravity_monitor_mcp",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "Monitor local Antigravity Desktop usage: token consumption, cache hit rates, model breakdown, active sessions, subagent rollups, tool calls, and local storage.",
+        "en": "Monitor local Antigravity Desktop usage: token consumption, cache hit rates, model breakdown, active sessions, subagent rollups, tool calls, and local storage."
+      },
+      "npm": null,
+      "github": "super-juejue/antigravity_monitor_mcp",
+      "version": "0.1.0",
+      "stars": 120,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/super-juejue/antigravity_monitor_mcp/main/assets/logo.png",
+      "components": {
+        "mcpServers": [
+          "monitor"
+        ],
+        "hasLogo": true,
+        "hasMcpApp": true
+      },
+      "capabilities": [
+        "mcp-server",
+        "mcp-app"
+      ],
+      "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "agy-soul",
       "name": "agy-soul",
       "displayName": "Soul Studio · 灵魂人格",
@@ -3399,7 +3404,7 @@
       "npm": null,
       "github": "SparkBubble/agy-soul",
       "version": "1.1.0-rc.1",
-      "stars": 114,
+      "stars": 115,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/SparkBubble/agy-soul/main/assets/logo.svg",
       "keywords": [
@@ -3500,7 +3505,7 @@
       "npm": null,
       "github": "zou172866/Antigravity-agy-cmd",
       "version": "2.18.4",
-      "stars": 98,
+      "stars": 100,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/zou172866/Antigravity-agy-cmd/main/assets/logo.svg",
       "screenshots": [
@@ -3743,6 +3748,58 @@
       }
     },
     {
+      "id": "documentary-collage-motion",
+      "name": "documentary-collage-motion",
+      "displayName": "Documentary Collage Motion Studio",
+      "owner": "99phx",
+      "url": "https://github.com/99phx/documentary-collage-motion",
+      "homepage": "https://github.com/99phx/documentary-collage-motion",
+      "categories": [
+        "memory",
+        "testing",
+        "productivity"
+      ],
+      "description": {
+        "zh": "Studio-grade 9:16 documentary mixed-media collage motion graphics engine (HyperFrames + GSAP Speed-Graph physical entrances + Speed-Blur Seam Law + 35mm archive.org rotoscoping + Blender PBR metallic props + Hand-Follow-Path + Pixel-Exact Torn-Paper Rip & 1:1 Hollow Portal transitions + Look A 10fps CRT / Look B 12fps Parchment grading + bundled 3-Gate visual QA reviewer).",
+        "en": "Studio-grade 9:16 documentary mixed-media collage motion graphics engine (HyperFrames + GSAP Speed-Graph physical entrances + Speed-Blur Seam Law + 35mm archive.org rotoscoping + Blender PBR metallic props + Hand-Follow-Path + Pixel-Exact Torn-Paper Rip & 1:1 Hollow Portal transitions + Look A 10fps CRT / Look B 12fps Parchment grading + bundled 3-Gate visual QA reviewer)."
+      },
+      "npm": null,
+      "github": "99phx/documentary-collage-motion",
+      "version": "2.0.0",
+      "stars": 94,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/99phx/documentary-collage-motion/main/assets/logo.svg",
+      "keywords": [
+        "antigravity-plugin",
+        "blender",
+        "collage",
+        "documentary",
+        "gsap",
+        "hyperframes",
+        "motion-graphics"
+      ],
+      "components": {
+        "hasLogo": true,
+        "rules": [
+          "rules/AGENTS.md"
+        ],
+        "skills": [
+          "documentary-collage-motion"
+        ],
+        "agents": [
+          "agents"
+        ]
+      },
+      "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "bitrix-framework-skills",
       "name": "bitrix-framework-skills",
       "displayName": "bitrix-framework-skills",
@@ -3794,58 +3851,6 @@
       }
     },
     {
-      "id": "documentary-collage-motion",
-      "name": "documentary-collage-motion",
-      "displayName": "Documentary Collage Motion Studio",
-      "owner": "99phx",
-      "url": "https://github.com/99phx/documentary-collage-motion",
-      "homepage": "https://github.com/99phx/documentary-collage-motion",
-      "categories": [
-        "memory",
-        "testing",
-        "productivity"
-      ],
-      "description": {
-        "zh": "Studio-grade 9:16 documentary mixed-media collage motion graphics engine (HyperFrames + GSAP Speed-Graph physical entrances + Speed-Blur Seam Law + 35mm archive.org rotoscoping + Blender PBR metallic props + Hand-Follow-Path + Pixel-Exact Torn-Paper Rip & 1:1 Hollow Portal transitions + Look A 10fps CRT / Look B 12fps Parchment grading + bundled 3-Gate visual QA reviewer).",
-        "en": "Studio-grade 9:16 documentary mixed-media collage motion graphics engine (HyperFrames + GSAP Speed-Graph physical entrances + Speed-Blur Seam Law + 35mm archive.org rotoscoping + Blender PBR metallic props + Hand-Follow-Path + Pixel-Exact Torn-Paper Rip & 1:1 Hollow Portal transitions + Look A 10fps CRT / Look B 12fps Parchment grading + bundled 3-Gate visual QA reviewer)."
-      },
-      "npm": null,
-      "github": "99phx/documentary-collage-motion",
-      "version": "2.0.0",
-      "stars": 93,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/99phx/documentary-collage-motion/main/assets/logo.svg",
-      "keywords": [
-        "antigravity-plugin",
-        "blender",
-        "collage",
-        "documentary",
-        "gsap",
-        "hyperframes",
-        "motion-graphics"
-      ],
-      "components": {
-        "hasLogo": true,
-        "rules": [
-          "rules/AGENTS.md"
-        ],
-        "skills": [
-          "documentary-collage-motion"
-        ],
-        "agents": [
-          "agents"
-        ]
-      },
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
       "id": "agy-purge",
       "name": "agy-purge",
       "displayName": "agy-purge",
@@ -3861,7 +3866,7 @@
       "npm": null,
       "github": "machine-gun-tt/agy-purge-T",
       "version": "1.4.6",
-      "stars": 91,
+      "stars": 92,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/machine-gun-tt/agy-purge-T/master/assets/logo.png",
       "keywords": [
@@ -4050,7 +4055,7 @@
       },
       "npm": "@asural/agent-bridge",
       "github": "luodaoyi/agent-bridge-rs",
-      "version": "0.14.0",
+      "version": "0.14.1",
       "stars": 85,
       "downloads": 2896,
       "icon": "https://avatars.githubusercontent.com/u/12275765?v=4&s=96",
@@ -4408,7 +4413,7 @@
       "npm": "agent-formal-verify",
       "github": "michael-denyer/agent-formal-verify",
       "version": "0.5.5",
-      "stars": 74,
+      "stars": 75,
       "downloads": 6651,
       "icon": "https://avatars.githubusercontent.com/u/97485362?v=4&s=96",
       "screenshots": [
@@ -4545,42 +4550,6 @@
       }
     },
     {
-      "id": "addyosmani-agent-skills-zh",
-      "name": "addyosmani-agent-skills-zh",
-      "displayName": "agent-skills",
-      "owner": "vinvcn",
-      "url": "https://github.com/vinvcn/addyosmani-agent-skills-zh",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "面向 AI coding agents 的生产级工程 skills。",
-        "en": "面向 AI coding agents 的生产级工程 skills。"
-      },
-      "npm": null,
-      "github": "vinvcn/addyosmani-agent-skills-zh",
-      "version": "0.6.13",
-      "stars": 66,
-      "downloads": null,
-      "icon": "https://avatars.githubusercontent.com/u/120928190?v=4&s=96",
-      "keywords": [
-        "agent-skills",
-        "antigravity",
-        "antigravity-ide",
-        "claude-code",
-        "cursor",
-        "skills"
-      ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
       "id": "dsh-wechat-studio",
       "name": "dsh-wechat-studio",
       "displayName": "dsh-wechat-studio",
@@ -4597,7 +4566,7 @@
       "npm": "dsh-wechat-studio",
       "github": "lqshow/dsh-wechat-studio",
       "version": "0.5.3",
-      "stars": 66,
+      "stars": 67,
       "downloads": 9351,
       "icon": "https://raw.githubusercontent.com/lqshow/dsh-wechat-studio/main/icon.svg",
       "screenshots": [
@@ -4638,6 +4607,42 @@
       "capabilities": [
         "mcp-server",
         "mcp-app"
+      ],
+      "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "addyosmani-agent-skills-zh",
+      "name": "addyosmani-agent-skills-zh",
+      "displayName": "agent-skills",
+      "owner": "vinvcn",
+      "url": "https://github.com/vinvcn/addyosmani-agent-skills-zh",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "面向 AI coding agents 的生产级工程 skills。",
+        "en": "面向 AI coding agents 的生产级工程 skills。"
+      },
+      "npm": null,
+      "github": "vinvcn/addyosmani-agent-skills-zh",
+      "version": "0.6.13",
+      "stars": 66,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/120928190?v=4&s=96",
+      "keywords": [
+        "agent-skills",
+        "antigravity",
+        "antigravity-ide",
+        "claude-code",
+        "cursor",
+        "skills"
       ],
       "addedAt": "2026-12-10",
       "source": {
@@ -5749,6 +5754,54 @@
       }
     },
     {
+      "id": "infinitex233-agy-monitor",
+      "name": "infinitex233-agy-monitor",
+      "displayName": "AGY Monitor",
+      "owner": "infinitex233",
+      "url": "https://github.com/infinitex233/AGY-Monitor",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "实时查看生成速度、首字延迟、实时缓存命中、上下文占用及历史用量统计。",
+        "en": "实时查看生成速度、首字延迟、实时缓存命中、上下文占用及历史用量统计。"
+      },
+      "npm": null,
+      "github": "infinitex233/AGY-Monitor",
+      "version": "1.4.0",
+      "stars": 37,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/infinitex233/AGY-Monitor/main/assets/logo.svg",
+      "keywords": [
+        "antigravity",
+        "antigravity-plugin",
+        "developer-tools",
+        "google-antigravity",
+        "llm-monitoring",
+        "nodejs",
+        "telemetry",
+        "token-analytics",
+        "zero-dependencies"
+      ],
+      "components": {
+        "mcpServers": [
+          "host"
+        ],
+        "hasLogo": true
+      },
+      "capabilities": [
+        "mcp-server"
+      ],
+      "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "contentforge",
       "name": "contentforge",
       "displayName": "contentforge",
@@ -5839,54 +5892,6 @@
       "components": {
         "hasLogo": true
       },
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "infinitex233-agy-monitor",
-      "name": "infinitex233-agy-monitor",
-      "displayName": "AGY Monitor",
-      "owner": "infinitex233",
-      "url": "https://github.com/infinitex233/AGY-Monitor",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "实时查看生成速度、首字延迟、实时缓存命中、上下文占用及历史用量统计。",
-        "en": "实时查看生成速度、首字延迟、实时缓存命中、上下文占用及历史用量统计。"
-      },
-      "npm": null,
-      "github": "infinitex233/AGY-Monitor",
-      "version": "1.4.0",
-      "stars": 36,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/infinitex233/AGY-Monitor/main/assets/logo.svg",
-      "keywords": [
-        "antigravity",
-        "antigravity-plugin",
-        "developer-tools",
-        "google-antigravity",
-        "llm-monitoring",
-        "nodejs",
-        "telemetry",
-        "token-analytics",
-        "zero-dependencies"
-      ],
-      "components": {
-        "mcpServers": [
-          "host"
-        ],
-        "hasLogo": true
-      },
-      "capabilities": [
-        "mcp-server"
-      ],
       "addedAt": "2026-12-10",
       "source": {
         "id": "github-sync",
@@ -6377,37 +6382,6 @@
       }
     },
     {
-      "id": "multicam-video-preprocessing",
-      "name": "multicam-video-preprocessing",
-      "displayName": "Multi-Camera Video Preprocessing",
-      "owner": "sylphlin",
-      "url": "https://github.com/sylphlin/multicam-video-preprocessing",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "Universal multi-camera video processing pipeline and AI editing suite for 2 to 6 cameras. Features MFCC acoustic time alignment with subframe refinement (<0.125ms), EBU R128 loudness normalization (-14 LUFS), multi-in-one compact grid composition (10 fps, 1.2 Mbps, 1s GOP), Gemini 4 Hydrogen multimodal rough-cut with silence-aware smart segmentation (30-40 min windows) and auto-cleanup, deterministic 8-check EDL semantic validation, FCP7 XML timeline export, and single-pass hardware video rendering.",
-        "en": "Universal multi-camera video processing pipeline and AI editing suite for 2 to 6 cameras. Features MFCC acoustic time alignment with subframe refinement (<0.125ms), EBU R128 loudness normalization (-14 LUFS), multi-in-one compact grid composition (10 fps, 1.2 Mbps, 1s GOP), Gemini 4 Hydrogen multimodal rough-cut with silence-aware smart segmentation (30-40 min windows) and auto-cleanup, deterministic 8-check EDL semantic validation, FCP7 XML timeline export, and single-pass hardware video rendering."
-      },
-      "npm": null,
-      "github": "sylphlin/multicam-video-preprocessing",
-      "version": "1.7.0",
-      "stars": 30,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/sylphlin/multicam-video-preprocessing/main/assets/logo.svg",
-      "components": {
-        "hasLogo": true
-      },
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
       "id": "antigravity-tavern-plugin",
       "name": "antigravity-tavern-plugin",
       "displayName": "Antigravity Tavern (SillyTavern)",
@@ -6423,7 +6397,7 @@
       "npm": null,
       "github": "Stalker457/antigravity-tavern-plugin",
       "version": "0.0.8",
-      "stars": 29,
+      "stars": 30,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/Stalker457/antigravity-tavern-plugin/main/assets/logo.png",
       "screenshots": [
@@ -6448,6 +6422,37 @@
         "hasLogo": true
       },
       "addedAt": "2026-12-13",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "multicam-video-preprocessing",
+      "name": "multicam-video-preprocessing",
+      "displayName": "Multi-Camera Video Preprocessing",
+      "owner": "sylphlin",
+      "url": "https://github.com/sylphlin/multicam-video-preprocessing",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "Universal multi-camera video processing pipeline and AI editing suite for 2 to 6 cameras. Features MFCC acoustic time alignment with subframe refinement (<0.125ms), EBU R128 loudness normalization (-14 LUFS), multi-in-one compact grid composition (10 fps, 1.2 Mbps, 1s GOP), Gemini 4 Hydrogen multimodal rough-cut with silence-aware smart segmentation (30-40 min windows) and auto-cleanup, deterministic 8-check EDL semantic validation, FCP7 XML timeline export, and single-pass hardware video rendering.",
+        "en": "Universal multi-camera video processing pipeline and AI editing suite for 2 to 6 cameras. Features MFCC acoustic time alignment with subframe refinement (<0.125ms), EBU R128 loudness normalization (-14 LUFS), multi-in-one compact grid composition (10 fps, 1.2 Mbps, 1s GOP), Gemini 4 Hydrogen multimodal rough-cut with silence-aware smart segmentation (30-40 min windows) and auto-cleanup, deterministic 8-check EDL semantic validation, FCP7 XML timeline export, and single-pass hardware video rendering."
+      },
+      "npm": null,
+      "github": "sylphlin/multicam-video-preprocessing",
+      "version": "1.7.0",
+      "stars": 30,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/sylphlin/multicam-video-preprocessing/main/assets/logo.svg",
+      "components": {
+        "hasLogo": true
+      },
+      "addedAt": "2026-12-10",
       "source": {
         "id": "github-sync",
         "label": {
@@ -6722,7 +6727,7 @@
       },
       "npm": null,
       "github": "harshmann10/Antigravity-Telemetry",
-      "version": "1.3.1",
+      "version": "1.3.2",
       "stars": 27,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/harshmann10/Antigravity-Telemetry/main/media/icon.png",
@@ -7678,7 +7683,7 @@
       },
       "npm": null,
       "github": "ADWMC/helm-a",
-      "version": "0.0.3",
+      "version": "0.1.1",
       "stars": 20,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/ADWMC/helm-a/main/assets/helm-a-dark.svg",
@@ -7699,8 +7704,7 @@
       ],
       "components": {
         "mcpServers": [
-          "carrier-tools",
-          "carrier-crypto"
+          "helm-task"
         ],
         "hooks": true,
         "hasLogo": true,
@@ -7758,219 +7762,6 @@
         "nota-fiscal",
         "opencode"
       ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "gemini-notebook",
-      "name": "gemini-notebook",
-      "displayName": "Gemini Notebook by Chryzalide",
-      "owner": "Chryzalide",
-      "url": "https://github.com/Chryzalide/agy-gemini-notebook-plugin",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "Tri-Engine Official-First plugin connecting Antigravity 2, VS Code, Cursor, Claude Code, Codex & CLI to Gemini Notebooks (Official API v1, GCP Enterprise v1alpha & complementary Q&A / Deep Research).",
-        "en": "Tri-Engine Official-First plugin connecting Antigravity 2, VS Code, Cursor, Claude Code, Codex & CLI to Gemini Notebooks (Official API v1, GCP Enterprise v1alpha & complementary Q&A / Deep Research)."
-      },
-      "npm": null,
-      "github": "Chryzalide/agy-gemini-notebook-plugin",
-      "version": "1.6.0",
-      "stars": 19,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/Chryzalide/agy-gemini-notebook-plugin/main/assets/logo.svg",
-      "components": {
-        "mcpServers": [
-          "gemini_notebook_mcp"
-        ],
-        "hasLogo": true
-      },
-      "capabilities": [
-        "mcp-server"
-      ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "litestar",
-      "name": "litestar",
-      "displayName": "Litestar",
-      "owner": "litestar-org",
-      "url": "https://github.com/litestar-org/litestar-skills",
-      "homepage": "https://github.com/litestar-org/litestar-skills",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "Opinionated first-party Litestar framework skills, subagents, hooks, and MCP guidance.",
-        "en": "Opinionated first-party Litestar framework skills, subagents, hooks, and MCP guidance."
-      },
-      "npm": null,
-      "github": "litestar-org/litestar-skills",
-      "version": "0.18.0",
-      "stars": 19,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/litestar-org/litestar-skills/main/assets/logo.svg",
-      "keywords": [
-        "advanced-alchemy",
-        "agent-skills",
-        "agentskills",
-        "ai-agents",
-        "claude-code-plugin",
-        "claude-code-skills",
-        "htmx",
-        "inertia",
-        "litestar",
-        "mcp",
-        "python",
-        "sqlspec",
-        "skills",
-        "agent",
-        "ai",
-        "claude",
-        "antigravity",
-        "codex",
-        "opencode",
-        "cursor"
-      ],
-      "components": {
-        "hasLogo": true
-      },
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "agy-supplier-models",
-      "name": "agy-supplier-models",
-      "displayName": "供应商模型直连",
-      "owner": "holoiallo",
-      "url": "https://github.com/holoiallo/agy-supplier-models",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "把 WorkBuddy、百度搭子等自定义供应商模型直接加入 Antigravity 聊天框，支持一键开关多模型并发盲评混合与蜂群模式混合启用第三方模型，由主力模型自主调度协作。",
-        "en": "把 WorkBuddy、百度搭子等自定义供应商模型直接加入 Antigravity 聊天框，支持一键开关多模型并发盲评混合与蜂群模式混合启用第三方模型，由主力模型自主调度协作。"
-      },
-      "npm": null,
-      "github": "holoiallo/agy-supplier-models",
-      "version": "1.7.6",
-      "stars": 18,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/holoiallo/agy-supplier-models/main/assets/logo.svg",
-      "components": {
-        "mcpServers": [
-          "supplier_models"
-        ],
-        "hasLogo": true
-      },
-      "capabilities": [
-        "mcp-server"
-      ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "antigravity-dashboard",
-      "name": "antigravity-dashboard",
-      "displayName": "Antigrative Dashboard",
-      "owner": "ShZbz",
-      "url": "https://github.com/ShZbz/antigravity-dashboard",
-      "categories": [
-        "database",
-        "devops",
-        "memory",
-        "ui"
-      ],
-      "description": {
-        "zh": "Token throughput, cache hit, context window, quotas, and full-page Token Usage dashboard on Windows, Linux and macOS. English / Chinese switching.",
-        "en": "Token throughput, cache hit, context window, quotas, and full-page Token Usage dashboard on Windows, Linux and macOS. English / Chinese switching."
-      },
-      "npm": null,
-      "github": "ShZbz/antigravity-dashboard",
-      "version": "0.13.1",
-      "stars": 18,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/ShZbz/antigravity-dashboard/main/assets/logo.svg",
-      "keywords": [
-        "ai-agents",
-        "antigravity",
-        "dashboard",
-        "google-antigravity",
-        "quota-tracker",
-        "rust-napi",
-        "sqlite",
-        "telemetry",
-        "token-tracker",
-        "typescript"
-      ],
-      "components": {
-        "mcpServers": [
-          "pulse"
-        ],
-        "hasLogo": true,
-        "hasMcpApp": true
-      },
-      "capabilities": [
-        "mcp-server",
-        "mcp-app"
-      ],
-      "addedAt": "2026-12-10",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
-      "id": "colab",
-      "name": "colab",
-      "displayName": "Colab + Kaggle 云端算力（GPU）",
-      "owner": "holoiallo",
-      "url": "https://github.com/holoiallo/agy-colab-plugin",
-      "categories": [
-        "cloud"
-      ],
-      "description": {
-        "zh": "把 Google 官方 Colab MCP 与 Kaggle Cloud GPU/TPU（T4x2 / P100 / L4 / TPU）接进 Antigravity：支持 Colab + Kaggle + 本地静默 GPU 三栖动态混合算力调度、Blender 5.x/4.x Cycles 自适应分片与断点续跑、实时集群在线状态汇报及自动本地打包。",
-        "en": "把 Google 官方 Colab MCP 与 Kaggle Cloud GPU/TPU（T4x2 / P100 / L4 / TPU）接进 Antigravity：支持 Colab + Kaggle + 本地静默 GPU 三栖动态混合算力调度、Blender 5.x/4.x Cycles 自适应分片与断点续跑、实时集群在线状态汇报及自动本地打包。"
-      },
-      "npm": null,
-      "github": "holoiallo/agy-colab-plugin",
-      "version": "0.4.0",
-      "stars": 18,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/holoiallo/agy-colab-plugin/main/assets/logo.svg",
-      "components": {
-        "hasLogo": true
-      },
       "addedAt": "2026-12-10",
       "source": {
         "id": "github-sync",
@@ -9622,7 +9413,7 @@
       },
       "npm": "agent-discord-presence",
       "github": "LitoMore/agent-discord-presence",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "stars": 8,
       "downloads": 299,
       "icon": "https://avatars.githubusercontent.com/u/8186898?v=4&s=96",
@@ -10213,7 +10004,13 @@
         "llm-memory"
       ],
       "components": {
-        "hasLogo": true
+        "hasLogo": true,
+        "rules": [
+          "rules/AGENTS.md"
+        ],
+        "skills": [
+          "gdocs-agent-memory"
+        ]
       },
       "addedAt": "2026-12-24",
       "source": {
@@ -11332,7 +11129,7 @@
       },
       "npm": null,
       "github": "rein1t/agy-agent-team",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "stars": 7,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/rein1t/agy-agent-team/main/assets/logo.png",
@@ -14986,7 +14783,7 @@
       },
       "npm": null,
       "github": "zyr3x/antigravity-telegram-bridge",
-      "version": "2.1.1",
+      "version": "2.4.0",
       "stars": 4,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/zyr3x/antigravity-telegram-bridge/main/assets/logo.png",
@@ -20001,6 +19798,51 @@
       }
     },
     {
+      "id": "drexhunt",
+      "name": "drexhunt",
+      "displayName": "drexhunt",
+      "owner": "nace-ai",
+      "url": "https://github.com/nace-ai/drexhunt",
+      "categories": [
+        "devops"
+      ],
+      "description": {
+        "zh": "Code search by a decision model: drexhunt hunts through a repository's tree of cards with System 1",
+        "en": "Code search by a decision model: drexhunt hunts through a repository's tree of cards with System 1"
+      },
+      "npm": null,
+      "github": "nace-ai/drexhunt",
+      "version": "0.5.6",
+      "stars": 2,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/167709996?v=4&s=96",
+      "keywords": [
+        "agent-skills",
+        "antigravity-plugin",
+        "claude-code-plugin",
+        "code-search",
+        "codex-plugin",
+        "coding-agents",
+        "drex",
+        "gemini-cli-extension",
+        "grok-plugin",
+        "mcp-server",
+        "opencode-plugin",
+        "pi-package",
+        "pi",
+        "opencode",
+        "skills"
+      ],
+      "addedAt": "2026-12-17",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "family-usage",
       "name": "family-usage",
       "displayName": "AGY 家庭用量面板",
@@ -21578,7 +21420,7 @@
       },
       "npm": null,
       "github": "swenbo1-web/agents-learning",
-      "version": "1.4.104",
+      "version": "1.4.105",
       "stars": 1,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/76986549?v=4&s=96",
@@ -21927,8 +21769,14 @@
         "productivity"
       ],
       "components": {
-        "hasLogo": true
+        "hasLogo": true,
+        "mcpServers": [
+          "agy-cockpit"
+        ]
       },
+      "capabilities": [
+        "mcp-server"
+      ],
       "addedAt": "2026-12-14",
       "source": {
         "id": "github-sync",
@@ -24009,47 +23857,6 @@
       }
     },
     {
-      "id": "agy-thought-zh",
-      "name": "agy-thought-zh",
-      "displayName": "思考中文 (AGY Thought ZH)",
-      "owner": "Bzdhyp",
-      "url": "https://github.com/Bzdhyp/agy-thought-zh",
-      "homepage": "https://github.com/Bzdhyp/agy-thought-zh",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "Google Antigravity 思考摘要与界面英文原位中文化插件：四层架构 + Rust 原生 / Node ESM 双引擎（4 平台预编译与跨平台内存遥测）、预排版零抖动 M3E 动效、代码块与表格适配、未中文化步骤清单自动汉化、OpenAI 兼容 LLM 流式译文（Google 兜底）、自定义术语词典热重载、思考区展开高度调节与宿主 DOM 探针自检。",
-        "en": "Google Antigravity 思考摘要与界面英文原位中文化插件：四层架构 + Rust 原生 / Node ESM 双引擎（4 平台预编译与跨平台内存遥测）、预排版零抖动 M3E 动效、代码块与表格适配、未中文化步骤清单自动汉化、OpenAI 兼容 LLM 流式译文（Google 兜底）、自定义术语词典热重载、思考区展开高度调节与宿主 DOM 探针自检。"
-      },
-      "npm": null,
-      "github": "Bzdhyp/agy-thought-zh",
-      "version": "3.2.0",
-      "stars": 1,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/Bzdhyp/agy-thought-zh/main/assets/logo.svg",
-      "keywords": [
-        "antigravity",
-        "antigravity-plugin",
-        "chinese",
-        "llm",
-        "material-design-3",
-        "rust",
-        "translation"
-      ],
-      "components": {
-        "hasLogo": true
-      },
-      "addedAt": "2026-12-21",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
       "id": "agy-tidy",
       "name": "agy-tidy",
       "displayName": "AGY Tidy",
@@ -24812,7 +24619,7 @@
       },
       "npm": null,
       "github": "thorzhu/antigravity-gemini-chan-universe",
-      "version": "0.3.0",
+      "version": "0.3.2",
       "stars": 1,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/thorzhu/antigravity-gemini-chan-universe/main/assets/logo.svg",
@@ -28697,51 +28504,6 @@
       }
     },
     {
-      "id": "drexhunt",
-      "name": "drexhunt",
-      "displayName": "drexhunt",
-      "owner": "nace-ai",
-      "url": "https://github.com/nace-ai/drexhunt",
-      "categories": [
-        "devops"
-      ],
-      "description": {
-        "zh": "Code search by a decision model: drexhunt hunts through a repository's tree of cards with System 1",
-        "en": "Code search by a decision model: drexhunt hunts through a repository's tree of cards with System 1"
-      },
-      "npm": null,
-      "github": "nace-ai/drexhunt",
-      "version": "0.5.6",
-      "stars": 1,
-      "downloads": null,
-      "icon": "https://avatars.githubusercontent.com/u/167709996?v=4&s=96",
-      "keywords": [
-        "agent-skills",
-        "antigravity-plugin",
-        "claude-code-plugin",
-        "code-search",
-        "codex-plugin",
-        "coding-agents",
-        "drex",
-        "gemini-cli-extension",
-        "grok-plugin",
-        "mcp-server",
-        "opencode-plugin",
-        "pi-package",
-        "pi",
-        "opencode",
-        "skills"
-      ],
-      "addedAt": "2026-12-17",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
       "id": "dsh-pet-maker",
       "name": "dsh-pet-maker",
       "displayName": "DSH Pet Maker (24fps WebM & Bundle Pipeline)",
@@ -32259,7 +32021,7 @@
       },
       "npm": null,
       "github": "PXS-Lab/pxs-gen",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "stars": 1,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/368142585?v=4&s=96",
@@ -32428,6 +32190,55 @@
       }
     },
     {
+      "id": "quantitative-korean-fiction",
+      "name": "quantitative-korean-fiction",
+      "displayName": "한국 소설 생성기",
+      "owner": "zebracan",
+      "url": "https://github.com/zebracan/quantitative-korean-fiction",
+      "homepage": "https://zebracan.github.io/quantitative-korean-fiction/",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "122편 기성 한국어 소설의 계량 문체 통계와 4단계 교차 검증(정량 게이트·로컬 린터·독립 감사)으로 단편·중편·장편 소설을 집필·윤문하는 창작 프레임워크. Quantitative Korean fiction & novel writing framework.",
+        "en": "122편 기성 한국어 소설의 계량 문체 통계와 4단계 교차 검증(정량 게이트·로컬 린터·독립 감사)으로 단편·중편·장편 소설을 집필·윤문하는 창작 프레임워크. Quantitative Korean fiction & novel writing framework."
+      },
+      "npm": null,
+      "github": "zebracan/quantitative-korean-fiction",
+      "version": "0.69.0",
+      "stars": 1,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/zebracan/quantitative-korean-fiction/main/assets/logo.svg",
+      "keywords": [
+        "agent-skills",
+        "agentskills",
+        "ai-agent",
+        "antigravity",
+        "antigravity-plugin",
+        "creative-writing",
+        "gemini",
+        "korean",
+        "korean-fiction",
+        "korean-literature",
+        "narratology",
+        "novel-generator",
+        "quantitative-literature",
+        "short-story",
+        "stylometry"
+      ],
+      "components": {
+        "hasLogo": true
+      },
+      "addedAt": "2026-12-24",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "quota-capsule",
       "name": "quota-capsule",
       "displayName": "quota-capsule",
@@ -32554,6 +32365,44 @@
         "hasLogo": true
       },
       "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "agy-quota-monitor",
+      "name": "agy-quota-monitor",
+      "displayName": "Quota Monitor",
+      "owner": "Escaper-miles",
+      "url": "https://github.com/Escaper-miles/agy-quota-monitor",
+      "categories": [
+        "ui"
+      ],
+      "description": {
+        "zh": "Real-time Antigravity model quota, reset countdown, credits, and usage trend monitor with an auxiliary side panel and a draggable Windows desktop widget.",
+        "en": "Real-time Antigravity model quota, reset countdown, credits, and usage trend monitor with an auxiliary side panel and a draggable Windows desktop widget."
+      },
+      "npm": null,
+      "github": "Escaper-miles/agy-quota-monitor",
+      "version": "1.0.1",
+      "stars": 1,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/Escaper-miles/agy-quota-monitor/main/assets/logo.svg",
+      "keywords": [
+        "antigravity",
+        "antigravity-plugin",
+        "desktop-widget",
+        "quota-monitor",
+        "sidecar"
+      ],
+      "components": {
+        "hasLogo": true
+      },
+      "addedAt": "2026-12-26",
       "source": {
         "id": "github-sync",
         "label": {
@@ -33993,7 +33842,7 @@
       },
       "npm": null,
       "github": "Domush/antigravity-plugin-token-tracker",
-      "version": "1.6.1",
+      "version": "1.6.3",
       "stars": 1,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/Domush/antigravity-plugin-token-tracker/main/assets/icon.svg",
@@ -34604,7 +34453,7 @@
       },
       "npm": null,
       "github": "zamallrock/zragy",
-      "version": "1.3.4-zr",
+      "version": "1.3.5-zr",
       "stars": 1,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/zamallrock/zragy/main/assets/logo.png",
@@ -39210,8 +39059,8 @@
       }
     },
     {
-      "id": "agy-quota-monitor",
-      "name": "agy-quota-monitor",
+      "id": "boheastill-agy-quota-monitor",
+      "name": "boheastill-agy-quota-monitor",
       "displayName": "Quota Monitor",
       "owner": "boheastill",
       "url": "https://github.com/boheastill/agy-quota-monitor",
@@ -42654,6 +42503,48 @@
       }
     },
     {
+      "id": "sandscale-antigravity-plugin",
+      "name": "sandscale-antigravity-plugin",
+      "displayName": "antigravity-plugin",
+      "owner": "sandscale",
+      "url": "https://github.com/sandscale/antigravity-plugin",
+      "homepage": "https://sandscale.dev",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "Antigravity plugin for Sandscale: every coding agent gets its own machine.",
+        "en": "Antigravity plugin for Sandscale: every coding agent gets its own machine."
+      },
+      "npm": null,
+      "github": "sandscale/antigravity-plugin",
+      "version": null,
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/357537372?v=4&s=96",
+      "keywords": [
+        "antigravity-plugin",
+        "mcp",
+        "sandbox"
+      ],
+      "components": {
+        "mcpServers": [
+          "sandscale"
+        ]
+      },
+      "capabilities": [
+        "mcp-server"
+      ],
+      "addedAt": "2026-12-26",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "kiriukazurei-antigravity-plugins",
       "name": "kiriukazurei-antigravity-plugins",
       "displayName": "antigravity-plugins",
@@ -43232,6 +43123,39 @@
         "hasLogo": true
       },
       "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "antigravity-setup",
+      "name": "antigravity-setup",
+      "displayName": "Antigravity Setup",
+      "owner": "PixelGolem",
+      "url": "https://github.com/PixelGolem/antigravity-setup",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "Scans projects and recommends tailored Antigravity rules, skills, and MCP servers.",
+        "en": "Scans projects and recommends tailored Antigravity rules, skills, and MCP servers."
+      },
+      "npm": null,
+      "github": "PixelGolem/antigravity-setup",
+      "version": "1.0.0",
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/143066360?v=4&s=96",
+      "keywords": [
+        "agent-skills",
+        "antigravity",
+        "antigravity-plugin"
+      ],
+      "addedAt": "2026-12-26",
       "source": {
         "id": "github-sync",
         "label": {
@@ -50911,7 +50835,7 @@
       },
       "npm": null,
       "github": "flow-relay/flowrelay-agent-plugin",
-      "version": "1.10.4",
+      "version": "1.11.0",
       "stars": 0,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/328014010?v=4&s=96",
@@ -51569,6 +51493,48 @@
         "hasLogo": true
       },
       "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "gemini-nekomimi-pet",
+      "name": "gemini-nekomimi-pet",
+      "displayName": "gemini-nekomimi-pet",
+      "owner": "chenmianmian19977-glitch",
+      "url": "https://github.com/chenmianmian19977-glitch/Gemini-nekomimi-pet",
+      "categories": [
+        "utility"
+      ],
+      "description": {
+        "zh": "Google Antigravity（反重力）零入侵桌面挂件 / 彩虹星伴小猫桌宠插件 · Windows 原生透明悬浮窗 + 只读 Hooks 状态联动（8 套共 384 帧动画，含 llms.txt 与 AGENTS.md）",
+        "en": "Google Antigravity（反重力）零入侵桌面挂件 / 彩虹星伴小猫桌宠插件 · Windows 原生透明悬浮窗 + 只读 Hooks 状态联动（8 套共 384 帧动画，含 llms.txt 与 AGENTS.md）"
+      },
+      "npm": null,
+      "github": "chenmianmian19977-glitch/Gemini-nekomimi-pet",
+      "version": null,
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/319860173?v=4&s=96",
+      "keywords": [
+        "ai-agent",
+        "antigravity",
+        "antigravity-pet",
+        "antigravity-plugin",
+        "csharp",
+        "desktop-pet",
+        "gemini",
+        "google-antigravity",
+        "hooks",
+        "nekomimi",
+        "windows",
+        "winforms"
+      ],
+      "addedAt": "2026-12-26",
       "source": {
         "id": "github-sync",
         "label": {
@@ -54185,6 +54151,56 @@
         "open-source"
       ],
       "addedAt": "2026-12-25",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "latex-studio",
+      "name": "latex-studio",
+      "displayName": "LaTeX Studio",
+      "owner": "Anthony-Li-Anran",
+      "url": "https://github.com/Anthony-Li-Anran/antigravity-latex-studio",
+      "categories": [
+        "ui"
+      ],
+      "description": {
+        "zh": "LaTeX compilation and live preview studio for Antigravity.",
+        "en": "LaTeX compilation and live preview studio for Antigravity."
+      },
+      "npm": null,
+      "github": "Anthony-Li-Anran/antigravity-latex-studio",
+      "version": "3.4.0",
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/Anthony-Li-Anran/antigravity-latex-studio/main/assets/logo.svg",
+      "keywords": [
+        "antigravity",
+        "antigravity-plugin",
+        "codemirror",
+        "katex",
+        "latex",
+        "mcp",
+        "mcp-app",
+        "pdfjs",
+        "synctex"
+      ],
+      "components": {
+        "mcpServers": [
+          "latex-studio"
+        ],
+        "hasLogo": true,
+        "hasMcpApp": true
+      },
+      "capabilities": [
+        "mcp-server",
+        "mcp-app"
+      ],
+      "addedAt": "2026-12-26",
       "source": {
         "id": "github-sync",
         "label": {
@@ -61916,55 +61932,6 @@
       }
     },
     {
-      "id": "quantitative-korean-fiction",
-      "name": "quantitative-korean-fiction",
-      "displayName": "한국 소설 생성기",
-      "owner": "zebracan",
-      "url": "https://github.com/zebracan/quantitative-korean-fiction",
-      "homepage": "https://zebracan.github.io/quantitative-korean-fiction/",
-      "categories": [
-        "utility"
-      ],
-      "description": {
-        "zh": "122편 기성 한국어 소설의 계량 문체 통계와 4단계 교차 검증(정량 게이트·로컬 린터·독립 감사)으로 단편·중편·장편 소설을 집필·윤문하는 창작 프레임워크. Quantitative Korean fiction & novel writing framework.",
-        "en": "122편 기성 한국어 소설의 계량 문체 통계와 4단계 교차 검증(정량 게이트·로컬 린터·독립 감사)으로 단편·중편·장편 소설을 집필·윤문하는 창작 프레임워크. Quantitative Korean fiction & novel writing framework."
-      },
-      "npm": null,
-      "github": "zebracan/quantitative-korean-fiction",
-      "version": "0.69.0",
-      "stars": 0,
-      "downloads": null,
-      "icon": "https://raw.githubusercontent.com/zebracan/quantitative-korean-fiction/main/assets/logo.svg",
-      "keywords": [
-        "agent-skills",
-        "agentskills",
-        "ai-agent",
-        "antigravity",
-        "antigravity-plugin",
-        "creative-writing",
-        "gemini",
-        "korean",
-        "korean-fiction",
-        "korean-literature",
-        "narratology",
-        "novel-generator",
-        "quantitative-literature",
-        "short-story",
-        "stylometry"
-      ],
-      "components": {
-        "hasLogo": true
-      },
-      "addedAt": "2026-12-24",
-      "source": {
-        "id": "github-sync",
-        "label": {
-          "zh": "GitHub 每日同步目录",
-          "en": "GitHub Daily Synced Catalog"
-        }
-      }
-    },
-    {
       "id": "quantum-metric",
       "name": "quantum-metric",
       "displayName": "Quantum Metric",
@@ -62775,6 +62742,53 @@
         "mcp-server"
       ],
       "addedAt": "2026-12-24",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "resend",
+      "name": "resend",
+      "displayName": "Resend",
+      "owner": "muhammadsultanbrand",
+      "url": "https://github.com/muhammadsultanbrand/resend-plugin",
+      "homepage": "https://resend.com/docs/mcp",
+      "categories": [
+        "memory"
+      ],
+      "description": {
+        "zh": "Send, receive, and manage Resend emails, domains, broadcasts, and webhooks via OAuth MCP, plus build React Email templates and deliverable flows.",
+        "en": "Send, receive, and manage Resend emails, domains, broadcasts, and webhooks via OAuth MCP, plus build React Email templates and deliverable flows."
+      },
+      "npm": null,
+      "github": "muhammadsultanbrand/resend-plugin",
+      "version": "1.0.0",
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/muhammadsultanbrand/resend-plugin/main/assets/logo.svg",
+      "keywords": [
+        "antigravity",
+        "antigravity-plugin",
+        "email",
+        "mcp",
+        "model-context-protocol",
+        "react-email",
+        "resend"
+      ],
+      "components": {
+        "mcpServers": [
+          "resend"
+        ],
+        "hasLogo": true
+      },
+      "capabilities": [
+        "mcp-server"
+      ],
+      "addedAt": "2026-12-26",
       "source": {
         "id": "github-sync",
         "label": {
@@ -63890,6 +63904,46 @@
       }
     },
     {
+      "id": "shorts-seo-studio",
+      "name": "shorts-seo-studio",
+      "displayName": "shorts-seo-studio",
+      "owner": "lsszz210",
+      "url": "https://github.com/lsszz210/shorts-seo-studio",
+      "categories": [
+        "testing"
+      ],
+      "description": {
+        "zh": "Shorts SEO Studio — packaging QA for YouTube Shorts, Reels and TikTok: Korean/English titles, 2-second hook check, hashtags, disclosure rules, Packaging Score (Claude Code plugin + optional metadata linter)",
+        "en": "Shorts SEO Studio — packaging QA for YouTube Shorts, Reels and TikTok: Korean/English titles, 2-second hook check, hashtags, disclosure rules, Packaging Score (Claude Code plugin + optional metadata linter)"
+      },
+      "npm": null,
+      "github": "lsszz210/shorts-seo-studio",
+      "version": null,
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/29404448?v=4&s=96",
+      "keywords": [
+        "affiliate-disclosure",
+        "agent-skills",
+        "antigravity-plugin",
+        "claude-code-plugin",
+        "gemini-cli-extension",
+        "metadata",
+        "reels",
+        "seo",
+        "tiktok",
+        "youtube-shorts"
+      ],
+      "addedAt": "2026-12-26",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
       "id": "shuffle-mcp",
       "name": "shuffle-mcp",
       "displayName": "shuffle-mcp",
@@ -64222,6 +64276,55 @@
         "hasLogo": true
       },
       "addedAt": "2026-12-16",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "skill-bridge",
+      "name": "skill-bridge",
+      "displayName": "Skill Bridge",
+      "owner": "lunartideio-netizen",
+      "url": "https://github.com/lunartideio-netizen/skill-bridge",
+      "categories": [
+        "security"
+      ],
+      "description": {
+        "zh": "Cross-AI skill bridge, optimizer, security audit, bidirectional sync, and vault governance.",
+        "en": "Cross-AI skill bridge, optimizer, security audit, bidirectional sync, and vault governance."
+      },
+      "npm": null,
+      "github": "lunartideio-netizen/skill-bridge",
+      "version": "2.0.0",
+      "stars": 0,
+      "downloads": null,
+      "icon": "https://raw.githubusercontent.com/lunartideio-netizen/skill-bridge/main/assets/logo.svg",
+      "keywords": [
+        "agy-plugin",
+        "ai-agents",
+        "antigravity-plugin",
+        "antigravity-plugins",
+        "claude-code",
+        "codex",
+        "cursor",
+        "mcp"
+      ],
+      "components": {
+        "mcpServers": [
+          "skill-bridge"
+        ],
+        "hasLogo": true,
+        "hasMcpApp": true
+      },
+      "capabilities": [
+        "mcp-server",
+        "mcp-app"
+      ],
+      "addedAt": "2026-12-26",
       "source": {
         "id": "github-sync",
         "label": {
