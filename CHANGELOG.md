@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.1.1] - 2026-12-26
+
+### Bug Fixes & Cross-Platform Hardening / 问题修复与跨平台加固
+- **backup**: skip DNS SSRF lookup on the hardcoded `https://api.github.com/gists` endpoint (preventing false blocks under Clash/Surge Fake-IP `198.18.0.0/15` and corporate/Azure proxy DNS), while keeping strict `assertSafeRemoteHttpsUrl` + `ssrfSafe` validation on untrusted `file.raw_url` payloads.
+- **ci,windows**: strip script shebangs in `vitest.config.ts`, enforce LF line endings via `.gitattributes`, raise Vitest `testTimeout` to `60s` for Windows NTFS storefront generation, gracefully handle unprivileged file-symlink environments in tests, and switch macOS runner to `macos-14`.
+- **catalog**: sync built-in `agy-dbtool`, `agy-sshtool`, and `agy-market` manifest versions to `1.1.1`.
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.1.0...v1.1.1
+
 ## [v1.1.0] - 2026-12-26
 
 ### Shared Core & Architecture / 共享底座与架构升级
