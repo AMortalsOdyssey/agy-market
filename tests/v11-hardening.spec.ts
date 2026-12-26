@@ -179,13 +179,23 @@ describe('v1.1.0 Security: Tarball Symlink/Traversal & Local Logo LFI Protection
     expect(readLocalLogoDataUri(pluginDir, '../secret.svg')).toBeNull();
     expect(resolveSafePluginLogoPath(pluginDir, '../secret.svg')).toEqual({ ok: false, reason: 'traversal' });
 
-    // 3. Direct file symlink blocked
+    // 3. Direct file symlink blocked (skip gracefully on Windows environments lacking symlink privilege)
+    let createdFileSymlink = false;
     const symLogo = path.join(pluginDir, 'assets', 'evil.svg');
-    fs.symlinkSync(secretFile, symLogo);
-    expect(readLocalLogoDataUri(pluginDir, 'assets/evil.svg')).toBeNull();
-    expect(resolveSafePluginLogoPath(pluginDir, 'assets/evil.svg')).toEqual({ ok: false, reason: 'symlink' });
+    try {
+      fs.symlinkSync(secretFile, symLogo);
+      createdFileSymlink = true;
+    } catch (err) {
+      if (process.platform !== 'win32' || (err as NodeJS.ErrnoException)?.code !== 'EPERM') {
+        throw err;
+      }
+    }
+    if (createdFileSymlink) {
+      expect(readLocalLogoDataUri(pluginDir, 'assets/evil.svg')).toBeNull();
+      expect(resolveSafePluginLogoPath(pluginDir, 'assets/evil.svg')).toEqual({ ok: false, reason: 'symlink' });
+    }
 
-    // 4. Symlinked parent directory blocked
+    // 4. Symlinked parent directory blocked (junction works without admin privilege on Windows)
     const outsideDir = path.join(root, 'outside');
     fs.mkdirSync(outsideDir, { recursive: true });
     fs.writeFileSync(path.join(outsideDir, 'leak.svg'), '<svg>LEAK</svg>');
@@ -195,7 +205,11 @@ describe('v1.1.0 Security: Tarball Symlink/Traversal & Local Logo LFI Protection
     // 5. Inventory hasLogo=false and diagnostics warns for symlink logo
     fs.writeFileSync(
       path.join(pluginDir, 'plugin.json'),
-      JSON.stringify({ name: 'lfi-demo', version: '1.0.0', logo: 'assets/evil.svg' }),
+      JSON.stringify({
+        name: 'lfi-demo',
+        version: '1.0.0',
+        logo: createdFileSymlink ? 'assets/evil.svg' : 'linked-assets/leak.svg',
+      }),
     );
     const store = new MarketStore({ dataDir: path.join(root, 'data'), pluginsDir });
     const installed = scanInstalledPlugins(pluginsDir, store.getState(), []);
