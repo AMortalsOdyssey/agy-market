@@ -353,7 +353,6 @@ export async function pushBackupGist(
       },
     }),
     timeoutMs: 20_000,
-    ssrfSafe: true,
     fetchImpl: opts.fetchImpl,
   });
   if (!res.ok) {
@@ -379,7 +378,6 @@ export async function pullBackupGist(opts: {
       Authorization: `Bearer ${token}`,
     },
     timeoutMs: 20_000,
-    ssrfSafe: true,
     fetchImpl: opts.fetchImpl,
   });
   if (!res.ok) {
