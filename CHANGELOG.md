@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.2.0] - 2026-12-27
+
+### Shared Core & Hardening / 共享底座与稳定性加固
+- **kit**: upgrade to `agy-plugin-kit@1.2.0` — migrate `ConfirmationGuard` to `ChallengeStore.consumeWithMeta()` (eliminating the parallel `metaById` expiry leak), reuse `encryptFieldMap`/`decryptFieldMap` for WebDAV headers, and standardize data/plugins dir resolution via `resolvePluginDataDir`/`resolveDefaultPluginsDir`.
+- **sync,ci**: keep `AbortController` active through `res.json()`/`res.text()` body reads in `scripts/sync-github-plugins.mjs`; add explicit `timeout-minutes` across `ci.yml`, `sync-and-deploy.yml`, and `catalog-health.yml` to prevent multi-hour hung runners.
+- **deps,catalog**: align `vitest` (`^5.1.2`) and `vite` (`^6.4.1`) across the AGY suite, and sync built-in `agy-dbtool`, `agy-sshtool`, and `agy-market` manifest versions to `1.2.0`.
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.1.1...v1.2.0
+
 ## [v1.1.1] - 2026-12-26
 
 ### Bug Fixes & Cross-Platform Hardening / 问题修复与跨平台加固
