@@ -1,15 +1,15 @@
 {
   "schema": "agy-market/catalog/v1",
-  "generatedAt": "2026-12-27T03:43:45.969Z",
+  "generatedAt": "2026-12-27T03:48:07.506Z",
   "syncedFrom": "github",
   "syncStats": {
     "candidates": 1500,
-    "verified": 1492,
+    "verified": 1493,
     "preservedFallback": 0,
-    "skippedNonPlugin": 8,
+    "skippedNonPlugin": 7,
     "discovery": {
       "seeds": 1492,
-      "repoSearch": 908,
+      "repoSearch": 902,
       "codeSearch": 0,
       "npm": 6
     },
@@ -17,7 +17,7 @@
     "rateLimited": false,
     "authenticated": true
   },
-  "count": 1492,
+  "count": 1493,
   "categories": {
     "database": {
       "zh": "数据库",
@@ -373,7 +373,7 @@
       },
       "npm": "agy-market",
       "github": "Yawanaika/agy-market",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "stars": 5,
       "downloads": 1225,
       "icon": "https://raw.githubusercontent.com/Yawanaika/agy-market/main/assets/logo.svg",
@@ -454,7 +454,7 @@
       },
       "npm": "agy-dbtool",
       "github": "Yawanaika/agy-dbtool",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "stars": 1,
       "downloads": 1119,
       "icon": "https://raw.githubusercontent.com/Yawanaika/agy-dbtool/main/assets/logo.svg",
@@ -541,7 +541,7 @@
       },
       "npm": "agy-sshtool",
       "github": "Yawanaika/agy-sshtool",
-      "version": "1.1.1",
+      "version": "1.2.0",
       "stars": 1,
       "downloads": 1338,
       "icon": "https://raw.githubusercontent.com/Yawanaika/agy-sshtool/main/assets/logo.svg",
@@ -678,7 +678,7 @@
       "npm": null,
       "github": "K-Dense-AI/scientific-agent-skills",
       "version": "2.72.0",
-      "stars": 61835,
+      "stars": 61836,
       "downloads": null,
       "icon": "https://avatars.githubusercontent.com/u/238572432?v=4&s=96",
       "keywords": [
@@ -958,7 +958,7 @@
       "npm": null,
       "github": "elvisc06/antigravity-context-viewer",
       "version": "1.2.1",
-      "stars": 4110,
+      "stars": 4111,
       "downloads": null,
       "icon": "https://raw.githubusercontent.com/elvisc06/antigravity-context-viewer/main/assets/logo.png",
       "screenshots": [
@@ -9255,7 +9255,13 @@
           "task-board"
         ],
         "hasLogo": true,
-        "hasMcpApp": true
+        "hasMcpApp": true,
+        "skills": [
+          "agent-team"
+        ],
+        "agents": [
+          "agents"
+        ]
       },
       "capabilities": [
         "mcp-server",
@@ -22722,6 +22728,52 @@
         "windows"
       ],
       "addedAt": "2026-12-10",
+      "source": {
+        "id": "github-sync",
+        "label": {
+          "zh": "GitHub 每日同步目录",
+          "en": "GitHub Daily Synced Catalog"
+        }
+      }
+    },
+    {
+      "id": "agy-plugin-kit",
+      "name": "agy-plugin-kit",
+      "displayName": "agy-plugin-kit",
+      "owner": "Yawanaika",
+      "url": "https://github.com/Yawanaika/agy-plugin-kit",
+      "categories": [
+        "security",
+        "ui"
+      ],
+      "description": {
+        "zh": "Shared zero-dependency core toolkit for Google Antigravity (AGY) plugins and MCP Apps",
+        "en": "Shared zero-dependency core toolkit for Google Antigravity (AGY) plugins and MCP Apps"
+      },
+      "npm": null,
+      "github": "Yawanaika/agy-plugin-kit",
+      "version": "1.2.0",
+      "stars": 1,
+      "downloads": null,
+      "icon": "https://avatars.githubusercontent.com/u/26735381?v=4&s=96",
+      "keywords": [
+        "antigravity",
+        "google-antigravity",
+        "agy",
+        "agy-plugin",
+        "mcp",
+        "mcp-app",
+        "sep-1865",
+        "vault",
+        "audit-log"
+      ],
+      "components": {
+        "hasMcpApp": true
+      },
+      "capabilities": [
+        "mcp-app"
+      ],
+      "addedAt": "2026-12-27",
       "source": {
         "id": "github-sync",
         "label": {
