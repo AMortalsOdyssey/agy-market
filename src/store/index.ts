@@ -1,7 +1,7 @@
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { RotatingAuditLog } from 'agy-plugin-kit/audit';
 import { ensureDir, FILE_MODE, readJson, writeJsonAtomic } from 'agy-plugin-kit/io';
+import { resolveDefaultPluginsDir, resolvePluginDataDir } from 'agy-plugin-kit/mcp';
 import { redactText } from 'agy-plugin-kit/redact';
 import type {
   AuditEntry,
@@ -16,8 +16,8 @@ import type {
 
 export { redactText };
 
-export const DEFAULT_PLUGINS_DIR = path.join(os.homedir(), '.gemini', 'config', 'plugins');
-export const DEFAULT_DATA_DIR = path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-market');
+export const DEFAULT_PLUGINS_DIR = resolveDefaultPluginsDir();
+export const DEFAULT_DATA_DIR = resolvePluginDataDir('agy-market', { envVar: 'AGY_MARKET_DATA_DIR' });
 export const MAX_USER_CATALOGS = 8;
 export const MAX_NOTE_LEN = 240;
 

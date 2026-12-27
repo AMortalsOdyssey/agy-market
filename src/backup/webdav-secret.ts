@@ -1,7 +1,13 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FILE_MODE, writeJsonAtomic } from 'agy-plugin-kit/io';
-import { FileSecretVault, isSecretEnvelope, type SecretEnvelope } from 'agy-plugin-kit/vault';
+import {
+  decryptFieldMap,
+  encryptFieldMap,
+  FileSecretVault,
+  isSecretEnvelope,
+  type SecretEnvelope,
+} from 'agy-plugin-kit/vault';
 import { sanitizeWebdavHeaders } from './index.js';
 
 /**
@@ -71,15 +77,11 @@ export function readWebdavSecret(dataDir: string): RememberedWebdavSecret | null
 
     let headers: Record<string, string> | undefined;
     if (raw.headers && typeof raw.headers === 'object' && !Array.isArray(raw.headers)) {
-      const decodedHeaders: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(raw.headers as Record<string, unknown>)) {
-        if (isSecretEnvelope(v)) {
-          decodedHeaders[k] = vault.decrypt(v, headerContext(url, username, k));
-        } else if (typeof v === 'string') {
-          // Legacy plaintext header value
-          decodedHeaders[k] = v;
-        }
-      }
+      const decodedHeaders = decryptFieldMap(
+        vault,
+        raw.headers as Record<string, unknown>,
+        (k) => headerContext(url, username, k),
+      );
       const cleaned = sanitizeWebdavHeaders(decodedHeaders);
       if (Object.keys(cleaned).length > 0) headers = cleaned;
     }
@@ -160,13 +162,9 @@ export function writeWebdavSecret(
     ? vault.encrypt(password, passwordContext(trimmedUrl, value.username))
     : undefined;
 
-  let encryptedHeaders: Record<string, SecretEnvelope> | undefined;
-  if (hasHeaders) {
-    encryptedHeaders = {};
-    for (const [k, v] of headerEntries) {
-      encryptedHeaders[k] = vault.encrypt(v, headerContext(trimmedUrl, value.username, k));
-    }
-  }
+  const encryptedHeaders = hasHeaders
+    ? encryptFieldMap(vault, cleanedHeaders, (k) => headerContext(trimmedUrl, value.username, k))
+    : undefined;
 
   const payload: StoredWebdavSecretFile = {
     version: 2,

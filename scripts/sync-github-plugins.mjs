@@ -409,7 +409,8 @@ function createGithubClient({ fetchImpl, token, timeoutMs = 15_000 }) {
     errors: [],
   };
 
-  async function request(url, { acceptRaw = false, isGithubApi = true, reqTimeoutMs } = {}) {
+  async function requestWithBody(url, opts, bodyHandler) {
+    const { acceptRaw = false, isGithubApi = true, reqTimeoutMs } = opts ?? {};
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), reqTimeoutMs ?? (isGithubApi ? timeoutMs : 6_000));
     const headers = isGithubApi
@@ -434,39 +435,41 @@ function createGithubClient({ fetchImpl, token, timeoutMs = 15_000 }) {
         if (url.includes('/search/')) stats.searchRateLimited = true;
         else stats.rateLimited = true;
       }
-      return res;
+      // Keep the AbortController active while reading the response body so stalled bodies abort cleanly.
+      return await bodyHandler(res);
     } finally {
       clearTimeout(timer);
     }
   }
 
   async function getJson(url, opts = {}) {
-    let res;
     try {
-      res = await request(url, opts);
+      return await requestWithBody(url, opts, async (res) => {
+        if (res.status === 404) return { ok: false, status: 404, data: null };
+        if (!res.ok) return { ok: false, status: res.status, data: null };
+        try {
+          const data = await res.json();
+          return { ok: true, status: res.status, data };
+        } catch {
+          return { ok: false, status: res.status, data: null };
+        }
+      });
     } catch (err) {
       stats.errors.push(`network(${url}): ${err instanceof Error ? err.message : String(err)}`);
       return { ok: false, status: 0, data: null };
-    }
-    if (res.status === 404) return { ok: false, status: 404, data: null };
-    if (!res.ok) return { ok: false, status: res.status, data: null };
-    try {
-      const data = await res.json();
-      return { ok: true, status: res.status, data };
-    } catch {
-      return { ok: false, status: res.status, data: null };
     }
   }
 
   async function getRawFile(slug, branch, filePath) {
     const url = `https://raw.githubusercontent.com/${slug}/${encodeURIComponent(branch)}/${filePath}`;
     try {
-      const res = await request(url, { isGithubApi: false });
-      if (!res.ok) return null;
-      const text = await res.text();
-      const trimmed = text.trimStart().slice(0, 80).toLowerCase();
-      if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) return null;
-      return text;
+      return await requestWithBody(url, { isGithubApi: false }, async (res) => {
+        if (!res.ok) return null;
+        const text = await res.text();
+        const trimmed = text.trimStart().slice(0, 80).toLowerCase();
+        if (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) return null;
+        return text;
+      });
     } catch {
       return null;
     }
