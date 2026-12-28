@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { withFileLock } from 'agy-plugin-kit/io';
@@ -6,7 +7,10 @@ import {
   assertSafeRemoteHttpsUrl,
   fetchGithubBuffer,
   fetchWithTimeout,
+  isValidGithubSlug,
   readResponseBufferWithLimit,
+  resolveEffectiveNpmRegistry,
+  validateSafeHttpsSettingUrl,
 } from '../net/http.js';
 import { scanPluginDirectory } from '../scanner/capabilities.js';
 import { MarketStore, redactText } from '../store/index.js';
@@ -18,11 +22,12 @@ import type {
   MarketSettings,
   UpdateCheckItem,
 } from '../types.js';
-import { parseJsonc } from './inventory.js';
+import { clearInstalledPluginCache, parseJsonc } from './inventory.js';
 
 const DIR_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const NPM_SPEC_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(?:@[a-zA-Z0-9._-]+)?$/;
 const GITHUB_SLUG_RE = /^(?:github:)?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)(?:#([A-Za-z0-9._/-]+))?$/;
+const SAFE_CLI_REGISTRY_RE = /^https:\/\/[A-Za-z0-9._:/~-]+$/;
 
 const MAX_TARBALL_DOWNLOAD_BYTES = 50 * 1024 * 1024; // 50 MiB compressed
 const MAX_EXTRACT_FILES = 4000;
@@ -192,14 +197,64 @@ async function runCmdAsync(
   });
 }
 
-function parseTarVerboseSize(line: string): number {
-  // GNU tar: -rw-r--r-- user/group 1234 2026-12-26 12:00 path
-  const gnu = /^\S+\s+\S+\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+/.exec(line);
+export function parseTarVerboseSize(line: string): number {
+  // GNU tar: -rw-r--r--[+] user/group (even with spaces) 1234 2026-12-26 12:00[:00] path
+  const gnu = /^\S+\s+.+?\s+(\d+)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+/.exec(line);
   if (gnu) return Number.parseInt(gnu[1]!, 10) || 0;
-  // BSD/macOS/Windows tar: -rw-r--r--  0 user group 1234 Dec 26 12:00 path
-  const bsd = /^\S+\s+\d+\s+\S+\s+\S+\s+(\d+)\s+[A-Za-z]{3}\s+\d{1,2}\s+\S+\s+/.exec(line);
+  // BSD/macOS/Windows tar: -rw-r--r--[@+]  0 owner group (spaces ok) 1234 Dec 26 12:00|2026 path
+  const bsd =
+    /^\S+\s+\d+\s+.+?\s+(\d+)\s+(?:[A-Za-z]{3}\s+\d{1,2}|\d{1,2}\s+[A-Za-z]{3})\s+(?:\d{2}:\d{2}|\d{4})\s+/.exec(line);
   if (bsd) return Number.parseInt(bsd[1]!, 10) || 0;
   return 0;
+}
+
+const SRI_STRENGTH: Record<'sha512' | 'sha384' | 'sha256', number> = {
+  sha512: 3,
+  sha384: 2,
+  sha256: 1,
+};
+
+/**
+ * Verify a downloaded buffer against a W3C Subresource Integrity string (e.g. `sha512-...`).
+ * Enforces the strongest supported algorithm present using constant-time digest comparison.
+ */
+export function verifySriIntegrity(buffer: Buffer, integrity: string): void {
+  const tokens = integrity.trim().split(/\s+/).filter(Boolean);
+  const parsed: Array<{ alg: 'sha512' | 'sha384' | 'sha256'; digest: Buffer; strength: number }> = [];
+  for (const tok of tokens) {
+    const m = /^(sha512|sha384|sha256)-([A-Za-z0-9+/=]+)$/.exec(tok);
+    if (!m) continue;
+    const alg = m[1] as 'sha512' | 'sha384' | 'sha256';
+    const digest = Buffer.from(m[2]!, 'base64');
+    if (digest.length === 0) continue;
+    parsed.push({ alg, digest, strength: SRI_STRENGTH[alg] });
+  }
+  if (parsed.length === 0) {
+    throw new Error('Tarball integrity verification failed: unsupported or malformed SRI integrity string');
+  }
+  const maxStrength = Math.max(...parsed.map((p) => p.strength));
+  const candidates = parsed.filter((p) => p.strength === maxStrength);
+  const computedByAlg = new Map<string, Buffer>();
+  for (const cand of candidates) {
+    let actual = computedByAlg.get(cand.alg);
+    if (!actual) {
+      actual = createHash(cand.alg).update(buffer).digest();
+      computedByAlg.set(cand.alg, actual);
+    }
+    if (actual.length === cand.digest.length && timingSafeEqual(actual, cand.digest)) {
+      return;
+    }
+  }
+  throw new Error('Tarball integrity verification failed (SRI digest mismatch) / 压缩包完整性校验失败');
+}
+
+export function resolveCatalogInstallCoords(
+  plugin: CatalogPlugin,
+): { sourceKind: Exclude<InstallSourceKind, 'catalog'>; spec: string } {
+  if (plugin.npm?.trim()) return { sourceKind: 'npm', spec: plugin.npm.trim() };
+  if (plugin.tarball?.trim()) return { sourceKind: 'tarball', spec: plugin.tarball.trim() };
+  if (plugin.github?.trim()) return { sourceKind: 'github', spec: plugin.github.trim() };
+  throw new Error(`Catalog entry "${plugin.name}" has no installable npm, tarball, or GitHub source`);
 }
 
 function isUnsafeArchiveEntryPath(entry: string): boolean {
@@ -303,7 +358,17 @@ export async function extractTarballSafely(tarballPath: string, destDir: string)
   }
 
   fs.mkdirSync(destDir, { recursive: true });
-  const ext = await runCmdAsync('tar', ['-xzf', tarballPath, '-C', destDir], destDir, 60_000);
+  let ext = await runCmdAsync(
+    'tar',
+    ['-xzf', tarballPath, '--no-same-owner', '--no-same-permissions', '-C', destDir],
+    destDir,
+    60_000,
+  );
+  if (!ext.ok && /(?:unrecognized|unknown|illegal)\s+option/i.test(ext.stderr)) {
+    fs.rmSync(destDir, { recursive: true, force: true });
+    fs.mkdirSync(destDir, { recursive: true });
+    ext = await runCmdAsync('tar', ['-xzf', tarballPath, '-C', destDir], destDir, 60_000);
+  }
   if (!ext.ok) {
     throw new Error(`Failed to extract archive: ${ext.stderr}`);
   }
@@ -362,8 +427,16 @@ export interface InstallRequest {
   linkLocal?: boolean;
   allowLifecycleScripts?: boolean;
   catalogPlugin?: CatalogPlugin;
+  /** Optional custom fetch implementation (primarily for tests). */
+  fetchImpl?: typeof fetch;
   /** Optional hook invoked after staging scan and strictly before modifying the target plugin directory. */
-  onBeforeSwap?: (info: { dir: string; name: string; version?: string; scan: CapabilityScanResult }) => void;
+  onBeforeSwap?: (info: {
+    dir: string;
+    name: string;
+    version?: string;
+    scan: CapabilityScanResult;
+    archiveSha256?: string;
+  }) => void;
 }
 
 export interface InstallOutcome {
@@ -378,10 +451,11 @@ export interface InstallOutcome {
   customizationLink: string;
 }
 
-async function resolveNpmTarballUrl(
+export async function resolveNpmTarballUrl(
   npmSpec: string,
   settings: MarketSettings,
-): Promise<{ tarballUrl: string; version: string; pkgName: string }> {
+  opts?: { fetchImpl?: typeof fetch },
+): Promise<{ tarballUrl: string; version: string; pkgName: string; integrity?: string; shasum?: string }> {
   const clean = npmSpec.trim();
   if (!NPM_SPEC_RE.test(clean)) {
     throw new Error(`Invalid npm package specifier: "${npmSpec}"`);
@@ -391,25 +465,44 @@ async function resolveNpmTarballUrl(
   const pkgName = atIdx === -1 ? clean : clean.slice(0, atIdx);
   const tagOrVersion = atIdx === -1 ? 'latest' : clean.slice(atIdx + 1) || 'latest';
 
-  const registry = (
-    settings.npmRegistry ||
-    (settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org')
-  ).replace(/\/+$/, '');
-
-  const metaUrl = `${registry}/${encodeURIComponent(pkgName).replace('%2F', '/')}/${encodeURIComponent(tagOrVersion)}`;
-  const safeMetaUrl = await assertSafeRemoteHttpsUrl(metaUrl);
-  const res = await fetchWithTimeout(safeMetaUrl.toString(), { timeoutMs: 12_000, ssrfSafe: true });
+  const { registry } = resolveEffectiveNpmRegistry(settings);
+  // Fetch abbreviated packument so both unscoped (`pkg`) and scoped (`@scope/pkg`) packages work cleanly
+  const packumentUrl = `${registry}/${encodeURIComponent(pkgName)}`;
+  const safeMetaUrl = await assertSafeRemoteHttpsUrl(packumentUrl);
+  const res = await fetchWithTimeout(safeMetaUrl.toString(), {
+    timeoutMs: 12_000,
+    ssrfSafe: true,
+    headers: { Accept: 'application/vnd.npm.install-v1+json' },
+    fetchImpl: opts?.fetchImpl,
+  });
   if (!res.ok) {
     throw new Error(`npm registry returned HTTP ${res.status} for ${pkgName}@${tagOrVersion}`);
   }
-  const meta = (await res.json()) as { version?: string; dist?: { tarball?: string } };
-  const tarballUrl = meta.dist?.tarball;
+  const doc = (await res.json()) as {
+    'dist-tags'?: Record<string, string>;
+    versions?: Record<string, { version?: string; dist?: { tarball?: string; integrity?: string; shasum?: string } }>;
+  };
+  const distTags = doc['dist-tags'] && typeof doc['dist-tags'] === 'object' ? doc['dist-tags'] : {};
+  const resolvedVer = Object.hasOwn(distTags, tagOrVersion) ? distTags[tagOrVersion]! : tagOrVersion;
+  const versions = doc.versions && typeof doc.versions === 'object' ? doc.versions : {};
+  const verMeta = Object.hasOwn(versions, resolvedVer) ? versions[resolvedVer] : undefined;
+  const tarballUrl = verMeta?.dist?.tarball;
   if (!tarballUrl) {
     throw new Error(`npm metadata for ${pkgName}@${tagOrVersion} does not contain dist.tarball`);
   }
   // Validate dist.tarball against SSRF before downloading
   await assertSafeRemoteHttpsUrl(tarballUrl);
-  return { tarballUrl, version: meta.version ?? tagOrVersion, pkgName };
+  return {
+    tarballUrl,
+    version: verMeta.version ?? resolvedVer,
+    pkgName,
+    ...(typeof verMeta.dist?.integrity === 'string' && verMeta.dist.integrity.trim()
+      ? { integrity: verMeta.dist.integrity.trim() }
+      : {}),
+    ...(typeof verMeta.dist?.shasum === 'string' && verMeta.dist.shasum.trim()
+      ? { shasum: verMeta.dist.shasum.trim() }
+      : {}),
+  };
 }
 
 function githubApiHeaders(): Record<string, string> {
@@ -426,6 +519,7 @@ function githubApiHeaders(): Record<string, string> {
 export async function resolveGithubArchiveUrl(
   spec: string,
   settings: MarketSettings,
+  opts?: { fetchImpl?: typeof fetch },
 ): Promise<{ archiveUrl: string; slug: string; ref: string }> {
   let clean = spec.trim();
   const urlMatch =
@@ -436,7 +530,7 @@ export async function resolveGithubArchiveUrl(
     clean = urlMatch[2] ? `${urlMatch[1]}#${urlMatch[2]}` : urlMatch[1]!;
   }
   const m = GITHUB_SLUG_RE.exec(clean);
-  if (!m) {
+  if (!m || !isValidGithubSlug(m[1])) {
     throw new Error(`Invalid GitHub specifier: "${spec}". Expected owner/repo or owner/repo#ref`);
   }
   const slug = m[1]!;
@@ -446,15 +540,17 @@ export async function resolveGithubArchiveUrl(
       const res = await fetchWithTimeout(`https://api.github.com/repos/${slug}`, {
         timeoutMs: 8_000,
         headers: githubApiHeaders(),
+        ssrfSafe: 'redirects',
+        fetchImpl: opts?.fetchImpl,
       });
       if (res.ok) {
         const repo = (await res.json()) as { default_branch?: string };
-        ref = repo.default_branch || 'main';
+        ref = repo.default_branch || 'HEAD';
       } else {
-        ref = 'main';
+        ref = 'HEAD';
       }
     } catch {
-      ref = 'main';
+      ref = 'HEAD';
     }
   }
   void settings;
@@ -468,6 +564,14 @@ export async function resolveGithubArchiveUrl(
   return { archiveUrl, slug, ref };
 }
 
+function assertNotSelfPlugin(dirName: string, pluginName?: string): void {
+  if (dirName.toLowerCase() === 'agy-market' || pluginName?.toLowerCase() === 'agy-market') {
+    throw new Error(
+      'Refusing to install or overwrite agy-market from inside itself; use CLI `npx -y agy-market install` or Antigravity Customizations.',
+    );
+  }
+}
+
 export async function installPlugin(
   store: MarketStore,
   req: InstallRequest,
@@ -476,8 +580,16 @@ export async function installPlugin(
   const pluginsDir = store.pluginsDir;
   fs.mkdirSync(pluginsDir, { recursive: true });
 
+  if (req.targetDir) {
+    assertNotSelfPlugin(req.targetDir.trim());
+  }
+  if (req.catalogPlugin) {
+    assertNotSelfPlugin(req.catalogPlugin.id, req.catalogPlugin.name);
+  }
+
   const allowScripts = req.allowLifecycleScripts ?? settings.allowLifecycleScripts;
-  const stagingRoot = path.join(pluginsDir, `.agy-market-tmp-${process.pid}-${Date.now().toString(36)}`);
+  const nonce = randomBytes(6).toString('hex');
+  const stagingRoot = path.join(pluginsDir, `.agy-market-tmp-${process.pid}-${Date.now().toString(36)}-${nonce}`);
   let backupPath: string | null = null;
   let finalTargetPath = '';
 
@@ -490,22 +602,14 @@ export async function installPlugin(
 
     if (sourceKind === 'catalog') {
       if (!req.catalogPlugin) throw new Error('Catalog plugin metadata missing');
-      if (req.catalogPlugin.npm) {
-        sourceKind = 'npm';
-        spec = req.catalogPlugin.npm;
-      } else if (req.catalogPlugin.tarball) {
-        sourceKind = 'tarball';
-        spec = req.catalogPlugin.tarball;
-      } else if (req.catalogPlugin.github) {
-        sourceKind = 'github';
-        spec = req.catalogPlugin.github;
-      } else {
-        throw new Error(`Catalog entry "${req.catalogPlugin.name}" has no installable npm, tarball, or GitHub source`);
-      }
+      const coords = resolveCatalogInstallCoords(req.catalogPlugin);
+      sourceKind = coords.sourceKind;
+      spec = coords.spec;
     }
 
     let preparedDir = '';
     let resolvedVersion: string | undefined;
+    let archiveSha256: string | undefined;
 
     if (sourceKind === 'local') {
       const localAbs = path.resolve(spec);
@@ -514,10 +618,13 @@ export async function installPlugin(
       }
       const stat = fs.statSync(localAbs);
       if (stat.isFile() && /\.(tgz|tar\.gz)$/i.test(localAbs)) {
+        const localBuf = fs.readFileSync(localAbs);
+        archiveSha256 = createHash('sha256').update(localBuf).digest('hex');
         preparedDir = await extractTarballSafely(localAbs, path.join(stagingRoot, 'extracted'));
       } else if (stat.isDirectory()) {
         const validated = validateExtractedPlugin(localAbs);
         const dirName = sanitizeDirName(req.targetDir || validated.name);
+        assertNotSelfPlugin(dirName, validated.name);
         finalTargetPath = path.join(pluginsDir, dirName);
         if (path.resolve(finalTargetPath) === localAbs) {
           throw new Error('Target directory is identical to source directory');
@@ -530,9 +637,29 @@ export async function installPlugin(
           return await withFileLock(lockPath, async () => {
             const replacedExisting = pathExistsOrSymlink(finalTargetPath);
             if (replacedExisting) {
-              removeExistingPath(finalTargetPath);
+              backupPath = path.join(
+                pluginsDir,
+                `.agy-market-bak-${dirName}-${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`,
+              );
+              fs.renameSync(finalTargetPath, backupPath);
             }
-            fs.symlinkSync(localAbs, finalTargetPath, process.platform === 'win32' ? 'junction' : 'dir');
+            try {
+              fs.symlinkSync(localAbs, finalTargetPath, process.platform === 'win32' ? 'junction' : 'dir');
+            } catch (symErr) {
+              if (backupPath && pathExistsOrSymlink(backupPath) && !pathExistsOrSymlink(finalTargetPath)) {
+                try {
+                  fs.renameSync(backupPath, finalTargetPath);
+                  backupPath = null;
+                } catch {
+                  // best effort rollback
+                }
+              }
+              throw symErr;
+            }
+            if (backupPath && pathExistsOrSymlink(backupPath)) {
+              removeExistingPath(backupPath);
+              backupPath = null;
+            }
             const now = new Date().toISOString();
             const prev = store.getManagedMeta(dirName);
             store.setManagedMeta({
@@ -545,6 +672,7 @@ export async function installPlugin(
               version: validated.version,
               catalogId: req.catalogPlugin?.id ?? prev?.catalogId,
             });
+            clearInstalledPluginCache();
             store.log('install', true, dirName, `linked local ${localAbs}`);
             return {
               dir: dirName,
@@ -560,32 +688,54 @@ export async function installPlugin(
           });
         }
 
-        // Copy local directory to staging
+        // Copy local directory to staging while rejecting any embedded symlinks
+        const localReal = fs.realpathSync(localAbs);
         fs.mkdirSync(stagingRoot, { recursive: true });
         preparedDir = path.join(stagingRoot, 'copy');
-        fs.cpSync(localAbs, preparedDir, {
+        fs.cpSync(localReal, preparedDir, {
           recursive: true,
+          verbatimSymlinks: true,
           filter: (src) => {
+            if (src === localReal) return true;
             const base = path.basename(src);
-            return base !== '.git' && base !== '.idea' && base !== 'node_modules';
+            if (base === '.git' || base === '.idea' || base === 'node_modules') return false;
+            const st = fs.lstatSync(src);
+            if (st.isSymbolicLink()) {
+              throw new Error(`Blocked symlink inside local plugin directory: ${path.relative(localReal, src)}`);
+            }
+            return true;
           },
         });
+        verifyExtractedTree(preparedDir);
       } else {
         throw new Error('Local install path must be a directory or .tgz/.tar.gz archive');
       }
     } else if (sourceKind === 'npm') {
-      const resolved = await resolveNpmTarballUrl(spec, settings);
+      const resolved = await resolveNpmTarballUrl(spec, settings, { fetchImpl: req.fetchImpl });
       npmName = resolved.pkgName;
       resolvedVersion = resolved.version;
       fs.mkdirSync(stagingRoot, { recursive: true });
       const tgzFile = path.join(stagingRoot, 'pkg.tgz');
-      const res = await fetchWithTimeout(resolved.tarballUrl, { timeoutMs: 45_000, ssrfSafe: true });
+      const res = await fetchWithTimeout(resolved.tarballUrl, {
+        timeoutMs: 45_000,
+        ssrfSafe: true,
+        fetchImpl: req.fetchImpl,
+      });
       if (!res.ok) throw new Error(`Failed to download npm tarball (HTTP ${res.status})`);
       const buf = await readResponseBufferWithLimit(res, MAX_TARBALL_DOWNLOAD_BYTES);
+      if (resolved.integrity) {
+        verifySriIntegrity(buf, resolved.integrity);
+      } else if (resolved.shasum && /^[0-9a-f]{40}$/i.test(resolved.shasum)) {
+        const actualSha1 = createHash('sha1').update(buf).digest('hex');
+        if (actualSha1 !== resolved.shasum.toLowerCase()) {
+          throw new Error('Tarball integrity verification failed (shasum mismatch) / 压缩包校验失败');
+        }
+      }
+      archiveSha256 = createHash('sha256').update(buf).digest('hex');
       fs.writeFileSync(tgzFile, buf);
       preparedDir = await extractTarballSafely(tgzFile, path.join(stagingRoot, 'extracted'));
     } else if (sourceKind === 'github') {
-      const resolved = await resolveGithubArchiveUrl(spec, settings);
+      const resolved = await resolveGithubArchiveUrl(spec, settings, { fetchImpl: req.fetchImpl });
       githubSlug = resolved.slug;
       fs.mkdirSync(stagingRoot, { recursive: true });
       const tgzFile = path.join(stagingRoot, 'repo.tgz');
@@ -594,6 +744,7 @@ export async function installPlugin(
         customProxy: settings.githubProxy,
         maxBytes: MAX_TARBALL_DOWNLOAD_BYTES,
       });
+      archiveSha256 = createHash('sha256').update(buffer).digest('hex');
       fs.writeFileSync(tgzFile, buffer);
       preparedDir = await extractTarballSafely(tgzFile, path.join(stagingRoot, 'extracted'));
     } else if (sourceKind === 'tarball') {
@@ -611,10 +762,15 @@ export async function installPlugin(
             })
           ).buffer
         : await (async () => {
-            const r = await fetchWithTimeout(tarballUrl, { timeoutMs: 45_000, ssrfSafe: true });
+            const r = await fetchWithTimeout(tarballUrl, {
+              timeoutMs: 45_000,
+              ssrfSafe: true,
+              fetchImpl: req.fetchImpl,
+            });
             if (!r.ok) throw new Error(`Tarball download failed with HTTP ${r.status}`);
             return readResponseBufferWithLimit(r, MAX_TARBALL_DOWNLOAD_BYTES);
           })();
+      archiveSha256 = createHash('sha256').update(buffer).digest('hex');
       fs.writeFileSync(tgzFile, buffer);
       preparedDir = await extractTarballSafely(tgzFile, path.join(stagingRoot, 'extracted'));
     } else {
@@ -623,6 +779,7 @@ export async function installPlugin(
 
     const validated = validateExtractedPlugin(preparedDir);
     const dirName = sanitizeDirName(req.targetDir || validated.name);
+    assertNotSelfPlugin(dirName, validated.name);
     finalTargetPath = path.join(pluginsDir, dirName);
 
     // Scan BEFORE installing dependencies or swapping into pluginsDir so newly discovered red-lines abort early
@@ -632,6 +789,7 @@ export async function installPlugin(
       name: validated.name,
       version: validated.version ?? resolvedVersion,
       scan,
+      ...(archiveSha256 ? { archiveSha256 } : {}),
     });
 
     // Install runtime dependencies if package.json declares dependencies and node_modules isn't bundled
@@ -640,8 +798,15 @@ export async function installPlugin(
       const npmCmd = isWin ? 'npm.cmd' : 'npm';
       const npmArgs = ['install', '--omit=dev', '--no-audit', '--no-fund'];
       if (!allowScripts) npmArgs.push('--ignore-scripts');
-      if (settings.npmRegistry) {
-        npmArgs.push(`--registry=${settings.npmRegistry}`);
+      if (settings.npmRegistry?.trim()) {
+        const cleanReg = validateSafeHttpsSettingUrl(settings.npmRegistry, 'npmRegistry');
+        if (cleanReg) {
+          if (!SAFE_CLI_REGISTRY_RE.test(cleanReg)) {
+            throw new Error('Invalid npmRegistry: contains characters unsafe for CLI arguments');
+          }
+          await assertSafeRemoteHttpsUrl(cleanReg);
+          npmArgs.push(`--registry=${cleanReg}`);
+        }
       } else if (settings.region === 'cn') {
         npmArgs.push('--registry=https://registry.npmmirror.com');
       }
@@ -657,7 +822,10 @@ export async function installPlugin(
       // Use lstatSync check so broken symlinks at finalTargetPath are properly replaced
       const hadExisting = pathExistsOrSymlink(finalTargetPath);
       if (hadExisting) {
-        backupPath = path.join(pluginsDir, `.agy-market-bak-${dirName}-${Date.now().toString(36)}`);
+        backupPath = path.join(
+          pluginsDir,
+          `.agy-market-bak-${dirName}-${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`,
+        );
         fs.renameSync(finalTargetPath, backupPath);
       }
 
@@ -666,6 +834,7 @@ export async function installPlugin(
       } catch (swapErr) {
         if (backupPath && pathExistsOrSymlink(backupPath) && !pathExistsOrSymlink(finalTargetPath)) {
           fs.renameSync(backupPath, finalTargetPath);
+          backupPath = null;
         }
         throw swapErr;
       }
@@ -691,6 +860,7 @@ export async function installPlugin(
         catalogId: req.catalogPlugin?.id ?? prev?.catalogId,
       });
       store.clearDismissedUpdate(dirName);
+      clearInstalledPluginCache();
       store.log('install', true, dirName, `${sourceKind}:${spec} v${validated.version ?? resolvedVersion ?? 'unknown'}`);
       return hadExisting;
     });
@@ -717,38 +887,53 @@ export async function installPlugin(
         // leave for diagnostics cleanup
       }
     }
-    if (backupPath && pathExistsOrSymlink(backupPath) && finalTargetPath && !pathExistsOrSymlink(finalTargetPath)) {
-      try {
-        fs.renameSync(backupPath, finalTargetPath);
-      } catch {
-        // best effort rollback
+    if (backupPath && pathExistsOrSymlink(backupPath)) {
+      if (finalTargetPath && !pathExistsOrSymlink(finalTargetPath)) {
+        try {
+          fs.renameSync(backupPath, finalTargetPath);
+        } catch {
+          // best effort rollback
+        }
+      } else {
+        try {
+          removeExistingPath(backupPath);
+        } catch {
+          // leave for diagnostics cleanup
+        }
       }
     }
   }
 }
 
-export function uninstallPlugin(store: MarketStore, dir: string): { dir: string; removedPath: string } {
+export async function uninstallPlugin(
+  store: MarketStore,
+  dir: string,
+): Promise<{ dir: string; removedPath: string }> {
   const cleanDir = sanitizeDirName(dir);
-  if (cleanDir === 'agy-market') {
+  if (cleanDir.toLowerCase() === 'agy-market') {
     throw new Error(
       'Refusing to uninstall agy-market from inside itself; use CLI `agy-market uninstall` or Antigravity Customizations.',
     );
   }
-  const targetPath = path.join(store.pluginsDir, cleanDir);
-  let stat: fs.Stats;
-  try {
-    stat = fs.lstatSync(targetPath);
-  } catch {
-    throw new Error(`Plugin directory "${cleanDir}" is not installed`);
-  }
-  if (stat.isSymbolicLink() || stat.isFile()) {
-    fs.unlinkSync(targetPath);
-  } else {
-    fs.rmSync(targetPath, { recursive: true, force: true });
-  }
-  store.removePluginMetadata(cleanDir);
-  store.log('uninstall', true, cleanDir, 'removed plugin directory');
-  return { dir: cleanDir, removedPath: targetPath };
+  const lockPath = path.join(store.dataDir, '.locks', `${cleanDir}.lock`);
+  return withFileLock(lockPath, async () => {
+    const targetPath = path.join(store.pluginsDir, cleanDir);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(targetPath);
+    } catch {
+      throw new Error(`Plugin directory "${cleanDir}" is not installed`);
+    }
+    if (stat.isSymbolicLink() || stat.isFile()) {
+      fs.unlinkSync(targetPath);
+    } else {
+      fs.rmSync(targetPath, { recursive: true, force: true });
+    }
+    store.removePluginMetadata(cleanDir);
+    clearInstalledPluginCache();
+    store.log('uninstall', true, cleanDir, 'removed plugin directory');
+    return { dir: cleanDir, removedPath: targetPath };
+  });
 }
 
 async function runWithConcurrency<T>(
@@ -777,38 +962,56 @@ async function runWithConcurrency<T>(
 export async function checkPluginUpdates(
   store: MarketStore,
   installed: InstalledPlugin[],
+  opts?: { fetchImpl?: typeof fetch },
 ): Promise<UpdateCheckItem[]> {
   const state = store.getState();
   const settings = state.settings;
-  const registry = (
-    settings.npmRegistry ||
-    (settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org')
-  ).replace(/\/+$/, '');
+  let npmRegistryInfo: { registry: string; isCustom: boolean } | null = null;
+  try {
+    npmRegistryInfo = resolveEffectiveNpmRegistry(settings);
+    if (npmRegistryInfo.isCustom) {
+      await assertSafeRemoteHttpsUrl(npmRegistryInfo.registry);
+    }
+  } catch {
+    npmRegistryInfo = null;
+  }
   const ghHeaders = githubApiHeaders();
 
+  const checkable = installed.filter((p) => !p.isSelf && p.dir.toLowerCase() !== 'agy-market');
   const results: UpdateCheckItem[] = [];
 
-  await runWithConcurrency(installed, UPDATE_CHECK_CONCURRENCY, async (plugin) => {
+  await runWithConcurrency(checkable, UPDATE_CHECK_CONCURRENCY, async (plugin) => {
     if (!plugin.version) return;
-    if (plugin.npm) {
+    if (plugin.npm && npmRegistryInfo) {
       try {
-        const url = `${registry}/${encodeURIComponent(plugin.npm).replace('%2F', '/')}/latest`;
-        const res = await fetchWithTimeout(url, { timeoutMs: 8_000 });
+        const url = `${npmRegistryInfo.registry}/${encodeURIComponent(plugin.npm)}`;
+        if (npmRegistryInfo.isCustom) {
+          await assertSafeRemoteHttpsUrl(url);
+        }
+        const res = await fetchWithTimeout(url, {
+          timeoutMs: 8_000,
+          headers: { Accept: 'application/vnd.npm.install-v1+json' },
+          ssrfSafe: npmRegistryInfo.isCustom ? true : 'redirects',
+          fetchImpl: opts?.fetchImpl,
+        });
         if (res.ok) {
-          const meta = (await res.json()) as { version?: string };
-          if (meta.version) {
-            const updateAvailable = compareSemver(meta.version, plugin.version) > 0;
+          const doc = (await res.json()) as { 'dist-tags'?: Record<string, string>; version?: string };
+          const latest = doc['dist-tags']?.latest ?? doc.version;
+          if (typeof latest === 'string' && latest.trim()) {
+            const latestVer = latest.trim();
+            const updateAvailable = compareSemver(latestVer, plugin.version) > 0;
             results.push({
               dir: plugin.dir,
               name: plugin.name,
               currentVersion: plugin.version,
-              latestVersion: meta.version,
+              latestVersion: latestVer,
               source: 'npm',
               updateAvailable,
-              dismissed: state.dismissedUpdates[plugin.dir] === meta.version,
-              changelogUrl: plugin.github
-                ? `https://github.com/${plugin.github}/releases`
-                : `https://www.npmjs.com/package/${plugin.npm}?activeTab=versions`,
+              dismissed: state.dismissedUpdates[plugin.dir] === latestVer,
+              changelogUrl:
+                plugin.github && isValidGithubSlug(plugin.github)
+                  ? `https://github.com/${plugin.github}/releases`
+                  : `https://www.npmjs.com/package/${plugin.npm}?activeTab=versions`,
               installSpec: plugin.npm,
             });
             return;
@@ -818,11 +1021,13 @@ export async function checkPluginUpdates(
         // fallback to github below
       }
     }
-    if (plugin.github) {
+    if (plugin.github && isValidGithubSlug(plugin.github)) {
       try {
         const res = await fetchWithTimeout(`https://api.github.com/repos/${plugin.github}/releases/latest`, {
           timeoutMs: 8_000,
           headers: ghHeaders,
+          ssrfSafe: 'redirects',
+          fetchImpl: opts?.fetchImpl,
         });
         if (res.ok) {
           const rel = (await res.json()) as { tag_name?: string; html_url?: string };

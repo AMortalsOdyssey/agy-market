@@ -2,12 +2,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import {
   ALLOWED_PLUGIN_MANIFEST_FIELDS,
+  clearInstalledPluginCache,
   isStagingOrBackupDirName,
   parseJsonc,
   resolveSafePluginLogoPath,
 } from '../plugins/inventory.js';
 import { redactText } from '../store/index.js';
 import type { DiagnosticFinding, DiagnosticReport, InstalledPlugin } from '../types.js';
+
+export const ORPHAN_STAGING_MIN_AGE_MS = 10 * 60_000;
 
 function buildRepairPrompt(findings: DiagnosticFinding[], pluginsDir: string): string {
   const actionable = findings.filter((f) => f.severity === 'error' || f.severity === 'warning');
@@ -35,11 +38,20 @@ export function runDiagnostics(pluginsDir: string, installed: InstalledPlugin[])
   const findings: DiagnosticFinding[] = [];
   const orphanDirs: string[] = [];
 
-  // 1. Check for leftover staging/backup directories
+  // 1. Check for leftover staging/backup directories (aligned with cleanOrphanStagingDirs age guard)
   if (fs.existsSync(pluginsDir)) {
+    const now = Date.now();
     try {
       for (const entry of fs.readdirSync(pluginsDir, { withFileTypes: true })) {
-        if (isStagingOrBackupDirName(entry.name)) {
+        if (!isStagingOrBackupDirName(entry.name)) continue;
+        let isStale = false;
+        try {
+          const st = fs.lstatSync(path.join(pluginsDir, entry.name));
+          isStale = now - st.mtimeMs >= ORPHAN_STAGING_MIN_AGE_MS;
+        } catch {
+          isStale = false;
+        }
+        if (isStale) {
           orphanDirs.push(entry.name);
           findings.push({
             code: 'orphan-staging-dir',
@@ -50,6 +62,17 @@ export function runDiagnostics(pluginsDir: string, installed: InstalledPlugin[])
               en: `Leftover staging or backup directory "${entry.name}" found; safe to remove.`,
             },
             fixable: true,
+          });
+        } else {
+          findings.push({
+            code: 'orphan-staging-dir',
+            severity: 'info',
+            pluginDir: entry.name,
+            message: {
+              zh: `检测到近期创建的临时目录 "${entry.name}"（可能正在安装或更新中，未满 10 分钟暂不清理）。`,
+              en: `Recent staging/backup directory "${entry.name}" (< 10m old, likely in-progress); preserved until stale.`,
+            },
+            fixable: false,
           });
         }
       }
@@ -112,6 +135,18 @@ export function runDiagnostics(pluginsDir: string, installed: InstalledPlugin[])
           });
         } else {
           const obj = parsed as Record<string, unknown>;
+          if (typeof obj.name !== 'string' || !obj.name.trim()) {
+            findings.push({
+              code: 'invalid-manifest',
+              severity: 'error',
+              pluginDir: p.dir,
+              pluginName: p.name,
+              message: {
+                zh: `plugin.json 缺少有效的非空字符串字段 "name"。`,
+                en: `plugin.json is missing a valid non-empty string "name" field.`,
+              },
+            });
+          }
           const unknownKeys = Object.keys(obj).filter((k) => !ALLOWED_PLUGIN_MANIFEST_FIELDS.has(k));
           if (unknownKeys.length > 0) {
             findings.push({
@@ -254,29 +289,34 @@ export function runDiagnostics(pluginsDir: string, installed: InstalledPlugin[])
       }
     }
 
-    // 6. High-risk capability red-lines (informational/warning)
-    if (p.capabilityRedLines.length > 0) {
+    // 6. High-risk capability red-lines (emit every discovered red-line)
+    for (const redLine of p.capabilityRedLines) {
       findings.push({
         code: 'capability-redline',
         severity: 'warning',
         pluginDir: p.dir,
         pluginName: p.name,
         message: {
-          zh: `静态扫描提示高权限能力组合：${p.capabilityRedLines[0]}`,
-          en: `Static capability disclosure: ${p.capabilityRedLines[0]}`,
+          zh: `静态扫描提示高权限能力组合：${redLine}`,
+          en: `Static capability disclosure: ${redLine}`,
         },
         detail: p.capabilities.join(', '),
       });
     }
 
-    // 7. Runtime & Node.js compatibility findings
+    // 7. Runtime & Node.js / OS / CPU compatibility findings
     if (p.compatibility && p.compatibility.issues.length > 0) {
       for (const issue of p.compatibility.issues) {
+        const diagCode: DiagnosticFinding['code'] =
+          issue.code === 'missing-runtime-binary'
+            ? 'missing-runtime-binary'
+            : issue.code === 'os-mismatch'
+              ? 'os-mismatch'
+              : issue.code === 'cpu-mismatch'
+                ? 'cpu-mismatch'
+                : 'incompatible-node-version';
         findings.push({
-          code:
-            issue.code === 'missing-runtime-binary'
-              ? 'missing-runtime-binary'
-              : 'incompatible-node-version',
+          code: diagCode,
           severity: issue.severity,
           pluginDir: p.dir,
           pluginName: p.name,
@@ -333,8 +373,6 @@ export function runDiagnostics(pluginsDir: string, installed: InstalledPlugin[])
   };
 }
 
-export const ORPHAN_STAGING_MIN_AGE_MS = 10 * 60_000;
-
 export function cleanOrphanStagingDirs(
   pluginsDir: string,
   opts?: { minAgeMs?: number },
@@ -357,6 +395,9 @@ export function cleanOrphanStagingDirs(
     } catch {
       // skip locked dir
     }
+  }
+  if (removed.length > 0) {
+    clearInstalledPluginCache();
   }
   return removed;
 }

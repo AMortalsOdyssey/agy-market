@@ -1,14 +1,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { compareSemver } from '../plugins/installer.js';
-import { fetchWithTimeout } from '../net/http.js';
+import {
+  assertSafeRemoteHttpsUrl,
+  fetchWithTimeout,
+  resolveEffectiveNpmRegistry,
+} from '../net/http.js';
 import type { MarketSettings, SelfUpdateInfo, UpdateChannel } from '../types.js';
-
-function resolveNpmRegistryUrl(settings: MarketSettings): string {
-  const custom = settings.npmRegistry?.trim();
-  if (custom) return custom.replace(/\/+$/, '');
-  return settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org';
-}
 
 export const CHANNELS: readonly UpdateChannel[] = ['stable', 'beta', 'dev'];
 
@@ -87,20 +85,33 @@ export async function checkSelfUpdate(opts: {
   let releaseUrl: string | undefined;
   let releaseNotes: string | undefined;
 
-  const fetchJson = async <T>(url: string, headers?: Record<string, string>): Promise<T> => {
-    const res = opts.fetchImpl
-      ? await opts.fetchImpl(url, { headers })
-      : await fetchWithTimeout(url, { timeoutMs: 8_000, headers });
+  const fetchJson = async <T>(
+    url: string,
+    headers?: Record<string, string>,
+    ssrfSafe: boolean | 'redirects' = 'redirects',
+  ): Promise<T> => {
+    const res = await fetchWithTimeout(url, {
+      timeoutMs: 8_000,
+      headers,
+      ssrfSafe,
+      fetchImpl: opts.fetchImpl,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as T;
   };
 
   // 1. Try npm dist-tags first
   try {
-    const registry = resolveNpmRegistryUrl(opts.settings);
-    const doc = await fetchJson<NpmDistTagsDoc>(`${registry}/${MARKET_PACKAGE_NAME}`, {
-      Accept: 'application/vnd.npm.install-v1+json',
-    });
+    const { registry, isCustom } = resolveEffectiveNpmRegistry(opts.settings);
+    const npmUrl = `${registry}/${MARKET_PACKAGE_NAME}`;
+    if (isCustom) {
+      await assertSafeRemoteHttpsUrl(npmUrl);
+    }
+    const doc = await fetchJson<NpmDistTagsDoc>(
+      npmUrl,
+      { Accept: 'application/vnd.npm.install-v1+json' },
+      isCustom ? true : 'redirects',
+    );
     const tagged = doc['dist-tags']?.[distTag];
     if (typeof tagged === 'string' && tagged.trim()) {
       latestVersion = tagged.trim();

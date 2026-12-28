@@ -1,7 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { FILE_MODE, writeJsonAtomic } from 'agy-plugin-kit/io';
 import type { MarketStore } from '../store/index.js';
 import type {
+  InstallSourceKind,
   InstalledPlugin,
   MarketBackupPluginEntry,
   MarketSnapshotDoc,
@@ -12,6 +15,9 @@ import type {
 
 export const SNAPSHOT_FORMAT = 'agy-market/snapshot' as const;
 export const DEFAULT_MAX_SNAPSHOTS = 20;
+
+const VALID_INSTALL_SOURCES = new Set<InstallSourceKind>(['catalog', 'npm', 'github', 'tarball', 'local']);
+const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 /**
  * Strict snapshot ID format — prevents path traversal / arbitrary file access.
@@ -35,28 +41,8 @@ function nextSnapshotId(now = new Date()): string {
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}Z$/, 'Z');
   const seq = String(snapshotSeq).padStart(4, '0');
-  return `snapshot-${stamp}-${seq}`;
-}
-
-function writeAtomic0600(filePath: string, content: string): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  try {
-    fs.writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 });
-    try {
-      fs.chmodSync(tmp, 0o600);
-    } catch {
-      // ignore non-POSIX fs
-    }
-    fs.renameSync(tmp, filePath);
-  } catch (err) {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // best-effort cleanup
-    }
-    throw err;
-  }
+  const rand = randomBytes(3).toString('hex');
+  return `snapshot-${stamp}-${seq}-${rand}`;
 }
 
 export function validateSnapshotDoc(raw: unknown): { ok: true; doc: MarketSnapshotDoc } | { ok: false; error: string } {
@@ -88,17 +74,48 @@ export function validateSnapshotDoc(raw: unknown): { ok: true; doc: MarketSnapsh
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     if (typeof rec.dir !== 'string' || typeof rec.name !== 'string') continue;
+    const validSource =
+      typeof rec.installSource === 'string' && VALID_INSTALL_SOURCES.has(rec.installSource as InstallSourceKind)
+        ? (rec.installSource as InstallSourceKind)
+        : undefined;
     plugins.push({
       dir: rec.dir,
       name: rec.name,
       ...(typeof rec.version === 'string' ? { version: rec.version } : {}),
-      ...(typeof rec.installSource === 'string'
-        ? { installSource: rec.installSource as MarketBackupPluginEntry['installSource'] }
-        : {}),
+      ...(validSource ? { installSource: validSource } : {}),
       ...(typeof rec.installSpec === 'string' ? { installSpec: rec.installSpec } : {}),
       ...(typeof rec.npm === 'string' ? { npm: rec.npm } : {}),
       ...(typeof rec.github === 'string' ? { github: rec.github } : {}),
     });
+  }
+
+  // Strictly validate groups (Record<string, string[]>) and notes (Record<string, string>) value types
+  const validGroups: Record<string, string[]> = {};
+  if (st.groups !== undefined) {
+    if (!st.groups || typeof st.groups !== 'object' || Array.isArray(st.groups)) {
+      return { ok: false, error: 'Snapshot groups field must be an object / 快照 groups 字段无效' };
+    }
+    for (const [k, v] of Object.entries(st.groups as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
+      if (!Array.isArray(v) || !v.every((m) => typeof m === 'string')) {
+        return { ok: false, error: `Snapshot group "${k}" must be an array of strings / 快照分组数据无效` };
+      }
+      validGroups[k] = v.filter((m) => m.trim() !== '' && m !== 'agy-market');
+    }
+  }
+
+  const validNotes: Record<string, string> = {};
+  if (st.notes !== undefined) {
+    if (!st.notes || typeof st.notes !== 'object' || Array.isArray(st.notes)) {
+      return { ok: false, error: 'Snapshot notes field must be an object / 快照 notes 字段无效' };
+    }
+    for (const [k, v] of Object.entries(st.notes as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
+      if (typeof v !== 'string') {
+        return { ok: false, error: `Snapshot note "${k}" must be a string / 快照备注数据无效` };
+      }
+      validNotes[k] = v;
+    }
   }
 
   const doc: MarketSnapshotDoc = {
@@ -110,15 +127,11 @@ export function validateSnapshotDoc(raw: unknown): { ok: true; doc: MarketSnapsh
     plugins,
     state: {
       favorites: Array.isArray(st.favorites) ? st.favorites.filter((x): x is string => typeof x === 'string') : [],
-      groups: st.groups && typeof st.groups === 'object' && !Array.isArray(st.groups)
-        ? (st.groups as Record<string, string[]>)
-        : {},
+      groups: validGroups,
       groupOrder: Array.isArray(st.groupOrder)
-        ? st.groupOrder.filter((x): x is string => typeof x === 'string')
+        ? st.groupOrder.filter((x): x is string => typeof x === 'string' && !FORBIDDEN_KEYS.has(x) && Object.hasOwn(validGroups, x))
         : [],
-      notes: st.notes && typeof st.notes === 'object' && !Array.isArray(st.notes)
-        ? (st.notes as Record<string, string>)
-        : {},
+      notes: validNotes,
       userCatalogs: Array.isArray(st.userCatalogs) ? (st.userCatalogs as UserCatalogConfig[]) : [],
       ...(Array.isArray(st.presets) ? { presets: st.presets as PluginPreset[] } : {}),
     },
@@ -179,7 +192,7 @@ export function createSnapshot(
 
   const dir = snapshotsDir(store.dataDir);
   const filePath = path.join(dir, `${id}.json`);
-  writeAtomic0600(filePath, `${JSON.stringify(doc, null, 2)}\n`);
+  writeJsonAtomic(filePath, doc, FILE_MODE);
   pruneSnapshots(store.dataDir, cap);
   store.log('snapshot_create', true, id, `reason=${doc.reason}, plugins=${plugins.length}`);
   return summarizeSnapshot(doc);

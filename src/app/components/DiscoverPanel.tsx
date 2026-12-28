@@ -16,10 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import { bridge } from '../bridge';
+import { callAppManageWithConfirm } from '../confirm-manage';
 import { capabilityMeta, pickLocalized, t } from '../i18n';
 import type {
   AppServerState,
   CatalogPlugin,
+  ConfirmationChallenge,
   InstallSourceKind,
   Locale,
   PluginCompatibilityReport,
@@ -37,6 +39,7 @@ interface Props {
   initialCategory?: string;
   onRefresh: () => Promise<void>;
   onToast: (msg: string) => void;
+  onConfirmChallenge?: (challenge: ConfirmationChallenge) => Promise<boolean>;
 }
 
 const DISCOVER_PAGE_SIZE = 48;
@@ -48,6 +51,7 @@ export const DiscoverPanel: React.FC<Props> = ({
   initialCategory = 'all',
   onRefresh,
   onToast,
+  onConfirmChallenge,
 }) => {
   const [query, setQuery] = useState(initialQuery);
   const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
@@ -238,13 +242,16 @@ export const DiscoverPanel: React.FC<Props> = ({
   const handleInstallCatalog = async (plugin: CatalogPlugin) => {
     setInstallingId(plugin.id);
     try {
-      const res = await bridge.callTool<{ dir: string; name: string }>('app_manage', {
-        op: 'install',
-        sourceKind: 'catalog',
-        spec: plugin.id,
-        targetDir: customDir.trim() || undefined,
-        allowLifecycleScripts: allowScripts,
-      });
+      const res = await callAppManageWithConfirm<{ dir: string; name: string }>(
+        {
+          op: 'install',
+          sourceKind: 'catalog',
+          spec: plugin.id,
+          targetDir: customDir.trim() || undefined,
+          allowLifecycleScripts: allowScripts,
+        },
+        onConfirmChallenge,
+      );
       if (res.ok) {
         onToast(`${locale === 'zh' ? '已安装' : 'Installed'} ${plugin.displayName || plugin.name}`);
         setDetailPlugin(null);
@@ -262,14 +269,17 @@ export const DiscoverPanel: React.FC<Props> = ({
     if (!directSpec.trim()) return;
     setInstallingId('__direct__');
     try {
-      const res = await bridge.callTool<{ dir: string; name: string }>('app_manage', {
-        op: 'install',
-        sourceKind: directKind,
-        spec: directSpec.trim(),
-        targetDir: directTargetDir.trim() || undefined,
-        linkLocal: directKind === 'local' ? directLinkLocal : false,
-        allowLifecycleScripts: directAllowScripts,
-      });
+      const res = await callAppManageWithConfirm<{ dir: string; name: string }>(
+        {
+          op: 'install',
+          sourceKind: directKind,
+          spec: directSpec.trim(),
+          targetDir: directTargetDir.trim() || undefined,
+          linkLocal: directKind === 'local' ? directLinkLocal : false,
+          allowLifecycleScripts: directAllowScripts,
+        },
+        onConfirmChallenge,
+      );
       if (res.ok && res.data) {
         onToast(`${locale === 'zh' ? '已安装' : 'Installed'} ${res.data.name} (${res.data.dir})`);
         setDirectOpen(false);

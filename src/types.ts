@@ -333,6 +333,8 @@ export interface DiagnosticFinding {
     | 'missing-node-modules'
     | 'missing-runtime-binary'
     | 'incompatible-node-version'
+    | 'os-mismatch'
+    | 'cpu-mismatch'
     | 'capability-redline'
     | 'orphan-staging-dir';
   severity: DiagnosticSeverity;
@@ -405,6 +407,7 @@ export interface BackupRestorePreview {
   newGroups: number;
   newNotes: number;
   newCatalogs: number;
+  addedCatalogs?: Array<{ id: string; url?: string; file?: string; label?: LocalizedText }>;
 }
 
 export interface SearchMatchResult {

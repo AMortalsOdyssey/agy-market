@@ -1,6 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import { createSnapshot } from '../backup/snapshot.js';
 import type { MarketStore } from '../store/index.js';
 import type {
+  InstallSourceKind,
   InstalledPlugin,
   MarketBackupPluginEntry,
   PluginPreset,
@@ -10,6 +12,7 @@ import type {
 
 export const MAX_PRESETS = 50;
 const PRESET_NAME_RE = /^[\p{L}\p{N}_ .-]{1,48}$/u;
+const VALID_INSTALL_SOURCES = new Set<InstallSourceKind>(['catalog', 'npm', 'github', 'tarball', 'local']);
 
 export const BUILTIN_PRESETS: readonly PluginPreset[] = [
   {
@@ -68,7 +71,13 @@ function slugifyPresetId(name: string): string {
     .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
   const suffix = Date.now().toString(36).slice(-4);
-  return `preset-${base ? base.slice(0, 24) : 'custom'}-${suffix}`;
+  const rand = randomBytes(3).toString('hex');
+  return `preset-${base ? base.slice(0, 24) : 'custom'}-${suffix}-${rand}`;
+}
+
+function conflictsWithBuiltinPreset(name: string): boolean {
+  const lower = name.toLowerCase();
+  return BUILTIN_PRESETS.some((p) => p.name.toLowerCase() === lower || p.id.toLowerCase() === lower);
 }
 
 export function listAllPresets(store: MarketStore): PluginPreset[] {
@@ -98,6 +107,9 @@ export function savePresetFromInstalled(
   const name = opts.name.trim();
   if (!PRESET_NAME_RE.test(name)) {
     throw new Error('Invalid preset name (1-48 chars: letters, digits, spaces, _ or -) / 预设名称无效');
+  }
+  if (conflictsWithBuiltinPreset(name)) {
+    throw new Error(`Preset name "${name}" conflicts with a built-in preset / 预设名称与内置预设冲突`);
   }
   const existing = store.getUserPresets();
   if (existing.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
@@ -151,6 +163,9 @@ export function importPresetDocument(store: MarketStore, raw: unknown): PluginPr
   if (!PRESET_NAME_RE.test(name)) {
     throw new Error('Invalid preset name in JSON / 预设 JSON 中名称无效');
   }
+  if (conflictsWithBuiltinPreset(name)) {
+    throw new Error(`Preset name "${name}" conflicts with a built-in preset / 预设名称与内置预设冲突`);
+  }
   if (!Array.isArray(obj.plugins) || obj.plugins.length === 0) {
     throw new Error('Preset JSON must include a non-empty plugins array / 预设 JSON 缺少非空 plugins 数组');
   }
@@ -169,14 +184,19 @@ export function importPresetDocument(store: MarketStore, raw: unknown): PluginPr
     const rec = item as Record<string, unknown>;
     const pName = typeof rec.name === 'string' ? rec.name.trim() : '';
     const pDir = typeof rec.dir === 'string' && rec.dir.trim() ? rec.dir.trim() : pName;
-    if (!pName || pName === 'agy-market') continue;
+    if (!pName || pName === 'agy-market' || pDir === 'agy-market') continue;
+    let validSource: InstallSourceKind | undefined;
+    if (rec.installSource !== undefined) {
+      if (typeof rec.installSource !== 'string' || !VALID_INSTALL_SOURCES.has(rec.installSource as InstallSourceKind)) {
+        throw new Error(`Invalid installSource "${String(rec.installSource)}" in preset plugin "${pName}"`);
+      }
+      validSource = rec.installSource as InstallSourceKind;
+    }
     plugins.push({
       dir: pDir,
       name: pName,
       ...(typeof rec.version === 'string' ? { version: rec.version } : {}),
-      ...(typeof rec.installSource === 'string'
-        ? { installSource: rec.installSource as MarketBackupPluginEntry['installSource'] }
-        : {}),
+      ...(validSource ? { installSource: validSource } : {}),
       ...(typeof rec.installSpec === 'string' ? { installSpec: rec.installSpec } : {}),
       ...(typeof rec.npm === 'string' ? { npm: rec.npm } : {}),
       ...(typeof rec.github === 'string' ? { github: rec.github } : {}),

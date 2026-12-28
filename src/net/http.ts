@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { redactText } from '../store/index.js';
+import { redactText } from 'agy-plugin-kit/redact';
 
 const DEFAULT_TIMEOUT_MS = 12_000;
 const DEFAULT_MAX_REDIRECTS = 5;
@@ -29,14 +29,96 @@ const CN_GITHUB_PROXIES = [
 
 let lastWorkingGithubProxy: string | null = null;
 
+const GITHUB_SLUG_STRICT_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SETTING_URL_FORBIDDEN_RE = /[&|<>^%"'`;$()\\\r\n\0\s]/;
+
+/**
+ * Validate a strict `owner/repo` GitHub slug, rejecting path traversal segments (`.` / `..`).
+ */
+export function isValidGithubSlug(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  if (!GITHUB_SLUG_STRICT_RE.test(raw)) return false;
+  const parts = raw.split('/');
+  if (parts.length !== 2) return false;
+  const [owner, repo] = parts as [string, string];
+  if (!owner || !repo) return false;
+  if (owner === '.' || owner === '..' || repo === '.' || repo === '..') return false;
+  return true;
+}
+
+function normalizeHostname(rawHostname: string): string {
+  return rawHostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '').replace(/\.+$/, '');
+}
+
+function isDisallowedLocalHostname(host: string): boolean {
+  return (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  );
+}
+
+/**
+ * Strictly validate an optional HTTPS endpoint setting (such as `npmRegistry` or `githubProxy`):
+ * allows empty string, or a valid `https://` URL with no embedded userinfo, no whitespace,
+ * no shell metacharacters, and no local/private IP hostnames.
+ */
+export function validateSafeHttpsSettingUrl(raw: string, fieldName: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '') return '';
+  if (SETTING_URL_FORBIDDEN_RE.test(trimmed)) {
+    throw new Error(
+      `Invalid ${fieldName}: whitespace and shell metacharacters are not allowed / ${fieldName} 不允许包含空白或 Shell 特殊字符`,
+    );
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${fieldName}: must be a valid HTTPS URL / ${fieldName} 必须是有效的 HTTPS 地址`);
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`Invalid ${fieldName}: only https:// URLs are allowed / ${fieldName} 仅允许 https:// 地址`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(
+      `Invalid ${fieldName}: embedded URL credentials are not allowed / ${fieldName} 不允许包含嵌入凭据`,
+    );
+  }
+  const host = normalizeHostname(parsed.hostname);
+  if (isDisallowedLocalHostname(host) || (net.isIP(host) !== 0 && isPrivateIp(host))) {
+    throw new Error(
+      `Invalid ${fieldName}: local or private network hosts are not allowed / ${fieldName} 拒绝本机或内网地址`,
+    );
+  }
+  return trimmed;
+}
+
+export function resolveEffectiveNpmRegistry(settings: {
+  npmRegistry?: string;
+  region?: 'global' | 'cn';
+}): { registry: string; isCustom: boolean } {
+  const rawCustom = settings.npmRegistry?.trim() ?? '';
+  if (rawCustom) {
+    const clean = validateSafeHttpsSettingUrl(rawCustom, 'npmRegistry').replace(/\/+$/, '');
+    return { registry: clean, isCustom: true };
+  }
+  return {
+    registry: settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org',
+    isCustom: false,
+  };
+}
+
 export function normalizeProxyPrefix(raw?: string): string {
   const envProxy = process.env['AGY_MARKET_GITHUB_PROXY']?.trim();
   const chosen = (envProxy || raw || '').trim();
   if (!chosen) return '';
   try {
-    const u = new URL(chosen);
-    if (u.protocol !== 'https:') return '';
-    return chosen.endsWith('/') ? chosen : `${chosen}/`;
+    const validated = validateSafeHttpsSettingUrl(chosen, 'githubProxy');
+    if (!validated) return '';
+    return validated.endsWith('/') ? validated : `${validated}/`;
   } catch {
     return '';
   }
@@ -103,13 +185,16 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export interface FetchWithTimeoutInit extends RequestInit {
   timeoutMs?: number;
-  /** When true, validates initial URL and every redirect hop with `assertSafeRemoteHttpsUrl`. */
-  ssrfSafe?: boolean;
+  /**
+   * When `true`, validates initial URL and every redirect hop with `assertSafeRemoteHttpsUrl`.
+   * When `'redirects'`, validates every redirect hop (used for hardcoded trusted default endpoints).
+   */
+  ssrfSafe?: boolean | 'redirects';
   /** Maximum redirect hops to follow manually (default 5). */
   maxRedirects?: number;
   /** Optional custom fetch implementation (primarily for tests). */
   fetchImpl?: typeof fetch;
-  /** Optional URL validator override when `ssrfSafe` is true. */
+  /** Optional URL validator override when `ssrfSafe` is enabled. */
   urlValidator?: (url: string) => Promise<URL>;
 }
 
@@ -130,7 +215,7 @@ export async function fetchWithTimeout(
   const doFetch = fetchImpl ?? fetch;
   const validateUrl = urlValidator ?? assertSafeRemoteHttpsUrl;
 
-  if (ssrfSafe) {
+  if (ssrfSafe === true) {
     await validateUrl(url);
   }
 
@@ -181,7 +266,7 @@ export async function fetchWithTimeout(
       const nextParsed = new URL(location, currentUrl);
       const nextUrl = nextParsed.toString();
 
-      if (ssrfSafe) {
+      if (ssrfSafe === true || ssrfSafe === 'redirects') {
         await validateUrl(nextUrl);
       }
 
@@ -447,14 +532,11 @@ export async function assertSafeRemoteHttpsUrl(rawUrl: string): Promise<URL> {
   if (parsed.protocol !== 'https:') {
     throw new Error('Only HTTPS URLs are allowed / 仅允许 HTTPS 地址');
   }
-  const rawHost = parsed.hostname.toLowerCase();
-  const host = rawHost.replace(/^\[|\]$/g, '').replace(/%.*$/, '');
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal')
-  ) {
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs with embedded credentials are rejected / 拒绝包含嵌入凭据的 URL');
+  }
+  const host = normalizeHostname(parsed.hostname);
+  if (isDisallowedLocalHostname(host)) {
     throw new Error('Local or internal hostnames are rejected / 拒绝本机或内网域名');
   }
   if (net.isIP(host)) {

@@ -14,8 +14,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { bridge } from '../bridge';
+import { callAppManageWithConfirm } from '../confirm-manage';
 import { capabilityMeta, pickLocalized, t } from '../i18n';
-import type { AppServerState, InstalledPlugin, Locale, QueueOperationItem } from '../types';
+import type { AppServerState, ConfirmationChallenge, InstalledPlugin, Locale, QueueOperationItem } from '../types';
 import { ChangelogModal } from './ChangelogModal';
 import { PluginAvatar } from './PluginAvatar';
 
@@ -29,6 +30,7 @@ interface Props {
     items: Array<{ label: string; action: QueueOperationItem['action']; payload: Record<string, unknown> }>,
     openDrawer?: boolean,
   ) => void;
+  onConfirmChallenge?: (challenge: ConfirmationChallenge) => Promise<boolean>;
 }
 
 export const InstalledPanel: React.FC<Props> = ({
@@ -38,6 +40,7 @@ export const InstalledPanel: React.FC<Props> = ({
   onRefresh,
   onToast,
   onEnqueueOps,
+  onConfirmChallenge,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState<string>('__all__');
@@ -97,7 +100,7 @@ export const InstalledPanel: React.FC<Props> = ({
   const updateOne = async (dir: string) => {
     setBusyDir(dir);
     try {
-      const res = await bridge.callTool('app_manage', { op: 'update', dir });
+      const res = await callAppManageWithConfirm({ op: 'update', dir }, onConfirmChallenge);
       if (res.ok) {
         onToast(`${locale === 'zh' ? '已更新' : 'Updated'} ${dir}`);
         await onRefresh();

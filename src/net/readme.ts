@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchGithubText } from './http.js';
+import { fetchGithubText, isValidGithubSlug } from './http.js';
 import type { Locale, MarketSettings, PluginReadmeResult } from '../types.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -68,13 +68,14 @@ export function resolveGithubImageUrl(rawSrc: string, githubSlug: string, branch
   if (/^https:\/\//i.test(src)) {
     // Convert github.com/owner/repo/blob/<branch>/path into raw.githubusercontent.com
     const blobMatch = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/([^/]+)\/(.+)$/i.exec(src);
-    if (blobMatch) {
+    if (blobMatch && isValidGithubSlug(blobMatch[1])) {
       return `https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}/${blobMatch[3]}`;
     }
     return src;
   }
   if (/^http:\/\//i.test(src)) return null; // Reject insecure http images
 
+  if (!isValidGithubSlug(githubSlug)) return null;
   // Relative path inside repo
   const cleaned = src.replace(/^\.\//, '').replace(/^\/+/, '');
   if (!cleaned || cleaned.includes('..')) return null;
@@ -171,7 +172,9 @@ export async function fetchPluginReadme(opts: {
   skipNetwork?: boolean;
 }): Promise<PluginReadmeResult> {
   const curated = Array.isArray(opts.curatedScreenshots) ? opts.curatedScreenshots : [];
-  const cacheKey = `${opts.pluginName.toLowerCase()}:${opts.github ?? ''}:${opts.locale}`;
+  const rawGithub = opts.github?.trim() ?? '';
+  const validGithub = isValidGithubSlug(rawGithub) ? rawGithub : null;
+  const cacheKey = `${opts.pluginName.toLowerCase()}:${validGithub ?? ''}:${opts.locale}`;
   const now = Date.now();
   const cached = getReadmeCached(cacheKey, now);
   if (cached) {
@@ -187,7 +190,7 @@ export async function fetchPluginReadme(opts: {
     return out;
   }
 
-  if (opts.skipNetwork || !opts.github) {
+  if (opts.skipNetwork || !validGithub) {
     return {
       markdown: '',
       screenshots: curated,
@@ -213,7 +216,7 @@ export async function fetchPluginReadme(opts: {
   const branches = ['main', 'master'];
   for (const branch of branches) {
     for (const cand of fileCandidates) {
-      const canonical = `https://raw.githubusercontent.com/${opts.github}/${branch}/${cand.file}`;
+      const canonical = `https://raw.githubusercontent.com/${validGithub}/${branch}/${cand.file}`;
       try {
         const { text } = await fetchGithubText(canonical, {
           region: opts.settings.region,
@@ -222,14 +225,14 @@ export async function fetchPluginReadme(opts: {
         });
         const trimmed = text.trim();
         if (!trimmed) continue;
-        const extracted = extractReadmeScreenshots(trimmed, opts.github, branch);
+        const extracted = extractReadmeScreenshots(trimmed, validGithub, branch);
         const mergedShots = [...new Set([...curated, ...extracted])].slice(0, MAX_SCREENSHOTS);
         const out: PluginReadmeResult = {
           markdown: trimmed.slice(0, MAX_README_CHARS),
           screenshots: mergedShots,
           locale: cand.lang,
           source: 'github',
-          sourceUrl: `https://github.com/${opts.github}/blob/${branch}/${cand.file}`,
+          sourceUrl: `https://github.com/${validGithub}/blob/${branch}/${cand.file}`,
           fetchedAt: new Date().toISOString(),
         };
         setReadmeCached(cacheKey, { expiresAt: now + CACHE_TTL_MS, data: out });

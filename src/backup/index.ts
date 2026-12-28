@@ -1,12 +1,17 @@
 import { assertSafeRemoteHttpsUrl, fetchWithTimeout, readResponseBufferWithLimit } from '../net/http.js';
-import { MarketStore, redactText } from '../store/index.js';
+import { MarketStore, MAX_USER_CATALOGS, redactText, validateUserCatalogCandidate } from '../store/index.js';
 import type {
   BackupRestorePreview,
+  InstallSourceKind,
   InstalledPlugin,
+  LocalizedText,
   MarketBackup,
   MarketBackupPluginEntry,
   UserCatalogConfig,
 } from '../types.js';
+
+const VALID_INSTALL_SOURCES = new Set<InstallSourceKind>(['catalog', 'npm', 'github', 'tarball', 'local']);
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 export const BACKUP_FORMAT = 'agy-market-backup' as const;
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
@@ -70,13 +75,15 @@ export function validateBackupDocument(raw: unknown): { ok: true; backup: Market
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     if (typeof rec.dir !== 'string' || typeof rec.name !== 'string') continue;
+    const validSource =
+      typeof rec.installSource === 'string' && VALID_INSTALL_SOURCES.has(rec.installSource as InstallSourceKind)
+        ? (rec.installSource as InstallSourceKind)
+        : undefined;
     plugins.push({
       dir: rec.dir,
       name: rec.name,
       ...(typeof rec.version === 'string' ? { version: rec.version } : {}),
-      ...(typeof rec.installSource === 'string'
-        ? { installSource: rec.installSource as MarketBackupPluginEntry['installSource'] }
-        : {}),
+      ...(validSource ? { installSource: validSource } : {}),
       ...(typeof rec.installSpec === 'string' ? { installSpec: rec.installSpec } : {}),
       ...(typeof rec.npm === 'string' ? { npm: rec.npm } : {}),
       ...(typeof rec.github === 'string' ? { github: rec.github } : {}),
@@ -141,11 +148,38 @@ export function previewRestore(
   }
 
   const newFavorites = backup.state.favorites.filter((f) => !curState.favorites.includes(f)).length;
-  const newGroups = Object.keys(backup.state.groups).filter((g) => curState.groups[g] === undefined).length;
-  const newNotes = Object.keys(backup.state.notes).filter((d) => !curState.notes[d]).length;
-  const newCatalogs = backup.state.userCatalogs.filter(
-    (c) => !curState.userCatalogs.some((cur) => cur.id === c.id),
+  const newGroups = Object.keys(backup.state.groups).filter(
+    (g) => !FORBIDDEN_RECORD_KEYS.has(g) && !Object.hasOwn(curState.groups, g),
   ).length;
+  const newNotes = Object.keys(backup.state.notes).filter(
+    (d) => !FORBIDDEN_RECORD_KEYS.has(d) && !Object.hasOwn(curState.notes, d),
+  ).length;
+
+  const existingCatIds = new Set(curState.userCatalogs.map((c) => c.id));
+  const addedCatalogs: Array<{ id: string; url?: string; file?: string; label?: LocalizedText }> = [];
+  const remainingSlots = Math.max(0, MAX_USER_CATALOGS - curState.userCatalogs.length);
+  for (const cat of backup.state.userCatalogs) {
+    if (addedCatalogs.length >= remainingSlots) break;
+    if (!cat || typeof cat !== 'object' || typeof cat.id !== 'string') continue;
+    const validated = validateUserCatalogCandidate(
+      {
+        id: cat.id.trim().toLowerCase(),
+        url: cat.url,
+        file: cat.file,
+        label: cat.label,
+        enabled: cat.enabled,
+      },
+      existingCatIds,
+    );
+    if (!validated.ok) continue;
+    existingCatIds.add(validated.catalog.id);
+    addedCatalogs.push({
+      id: validated.catalog.id,
+      ...(validated.catalog.url ? { url: validated.catalog.url } : {}),
+      ...(validated.catalog.file ? { file: validated.catalog.file } : {}),
+      ...(validated.catalog.label ? { label: validated.catalog.label } : {}),
+    });
+  }
 
   return {
     valid: true,
@@ -156,7 +190,8 @@ export function previewRestore(
     newFavorites,
     newGroups,
     newNotes,
-    newCatalogs,
+    newCatalogs: addedCatalogs.length,
+    addedCatalogs,
   };
 }
 

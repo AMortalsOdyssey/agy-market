@@ -1,8 +1,16 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isValidGithubSlug } from '../net/http.js';
 import { scanPluginDirectory } from '../scanner/capabilities.js';
 import { checkPluginDirectoryCompatibility } from './compatibility.js';
-import type { CatalogPlugin, InstalledPlugin, MarketStateData, PluginComponents } from '../types.js';
+import type {
+  CapabilityScanResult,
+  CatalogPlugin,
+  InstalledPlugin,
+  MarketStateData,
+  PluginCompatibilityReport,
+  PluginComponents,
+} from '../types.js';
 
 export const ALLOWED_PLUGIN_MANIFEST_FIELDS = new Set([
   'name',
@@ -103,9 +111,7 @@ export function resolveSafePluginLogoPath(pluginDir: string, logoRel: unknown): 
   }
 }
 
-export function readLocalLogoDataUri(pluginDir: string, logoRel: unknown): string | null {
-  const checked = resolveSafePluginLogoPath(pluginDir, logoRel);
-  if (!checked.ok) return null;
+function readValidatedLogoDataUri(checked: Extract<SafeLogoResult, { ok: true }>): string | null {
   try {
     const stat = fs.lstatSync(checked.filePath);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size === 0 || stat.size > MAX_LOCAL_ICON_BYTES) {
@@ -116,6 +122,12 @@ export function readLocalLogoDataUri(pluginDir: string, logoRel: unknown): strin
   } catch {
     return null;
   }
+}
+
+export function readLocalLogoDataUri(pluginDir: string, logoRel: unknown): string | null {
+  const checked = resolveSafePluginLogoPath(pluginDir, logoRel);
+  if (!checked.ok) return null;
+  return readValidatedLogoDataUri(checked);
 }
 
 /**
@@ -258,13 +270,71 @@ function normalizeAuthor(raw: unknown): string | undefined {
 
 function findGroupForPlugin(state: MarketStateData, dir: string): string | undefined {
   for (const g of state.groupOrder) {
-    if (state.groups[g]?.includes(dir)) return g;
+    if (Object.hasOwn(state.groups, g) && state.groups[g]?.includes(dir)) return g;
   }
   return undefined;
 }
 
 export function isStagingOrBackupDirName(name: string): boolean {
   return name.startsWith('.agy-market-tmp-') || name.startsWith('.agy-market-bak-');
+}
+
+interface CachedPluginDiskScan {
+  fingerprint: string;
+  expiresAt: number;
+  manifest: Record<string, unknown> | null;
+  pkg: Record<string, unknown> | null;
+  issues: string[];
+  scan: CapabilityScanResult;
+  compatibility?: PluginCompatibilityReport;
+  localIcon: string | null;
+  components: PluginComponents;
+}
+
+const MAX_PLUGIN_SCAN_CACHE = 256;
+const PLUGIN_SCAN_CACHE_TTL_MS = 15_000;
+const pluginDiskScanCache = new Map<string, CachedPluginDiskScan>();
+
+export function clearInstalledPluginCache(): void {
+  pluginDiskScanCache.clear();
+}
+
+function statToken(target: string): string {
+  try {
+    const st = fs.statSync(target);
+    return `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
+  } catch {
+    return '-';
+  }
+}
+
+function computePluginDirFingerprint(fullPath: string, lstat: fs.Stats): string {
+  const parts = [
+    `${lstat.mtimeMs}:${lstat.ctimeMs}:${lstat.isSymbolicLink() ? 1 : 0}`,
+    statToken(fullPath),
+    statToken(path.join(fullPath, 'plugin.json')),
+    statToken(path.join(fullPath, 'package.json')),
+    statToken(path.join(fullPath, 'mcp_config.json')),
+    statToken(path.join(fullPath, 'hooks.json')),
+    statToken(path.join(fullPath, 'hooks', 'hooks.json')),
+    statToken(path.join(fullPath, 'dist')),
+    statToken(path.join(fullPath, 'src')),
+    statToken(path.join(fullPath, 'bin')),
+    statToken(path.join(fullPath, 'skills')),
+    statToken(path.join(fullPath, 'rules')),
+    statToken(path.join(fullPath, 'agents')),
+  ];
+  return parts.join('|');
+}
+
+function setCachedDiskScan(key: string, val: CachedPluginDiskScan): void {
+  if (pluginDiskScanCache.has(key)) pluginDiskScanCache.delete(key);
+  pluginDiskScanCache.set(key, val);
+  while (pluginDiskScanCache.size > MAX_PLUGIN_SCAN_CACHE) {
+    const oldest = pluginDiskScanCache.keys().next().value;
+    if (oldest === undefined) break;
+    pluginDiskScanCache.delete(oldest);
+  }
 }
 
 export function scanInstalledPlugins(
@@ -318,22 +388,92 @@ export function scanInstalledPlugins(
     if (!isDir) continue;
 
     const issues: string[] = [];
-    const manifestPath = path.join(fullPath, 'plugin.json');
-    const pkgPath = path.join(fullPath, 'package.json');
-    const mcpPath = path.join(fullPath, 'mcp_config.json');
-
     let manifest: Record<string, unknown> | null = null;
+    let pkg: Record<string, unknown> | null = null;
+    let scan: CapabilityScanResult;
+    let compatibility: PluginCompatibilityReport | undefined;
+    let localIcon: string | null = null;
+    let components: PluginComponents;
+
     if (brokenSymlink) {
       issues.push('Broken symlink target');
-    } else if (!fs.existsSync(manifestPath)) {
-      issues.push('Missing plugin.json');
+      scan = { capabilities: [], redLines: [], filesScanned: 0 };
+      compatibility = undefined;
+      components = {
+        skills: [],
+        rules: [],
+        agents: [],
+        hooks: false,
+        mcpServers: [],
+        hasLogo: false,
+        hasMcpApp: false,
+      };
     } else {
-      manifest = readJsonFileSafe(manifestPath);
-      if (!manifest) issues.push('Malformed plugin.json');
-    }
+      const now = Date.now();
+      const fingerprint = computePluginDirFingerprint(fullPath, lstat);
+      const cached = pluginDiskScanCache.get(fullPath);
+      if (cached && cached.fingerprint === fingerprint && now < cached.expiresAt) {
+        manifest = cached.manifest;
+        pkg = cached.pkg;
+        issues.push(...cached.issues);
+        scan = cached.scan;
+        compatibility = cached.compatibility;
+        localIcon = cached.localIcon;
+        components = cached.components;
+      } else {
+        const manifestPath = path.join(fullPath, 'plugin.json');
+        const pkgPath = path.join(fullPath, 'package.json');
+        const mcpPath = path.join(fullPath, 'mcp_config.json');
+        const diskIssues: string[] = [];
 
-    const pkg = brokenSymlink ? null : readJsonFileSafe(pkgPath);
-    const mcpCfg = brokenSymlink ? null : readJsonFileSafe(mcpPath);
+        if (!fs.existsSync(manifestPath)) {
+          diskIssues.push('Missing plugin.json');
+        } else {
+          manifest = readJsonFileSafe(manifestPath);
+          if (!manifest) diskIssues.push('Malformed plugin.json');
+        }
+
+        pkg = readJsonFileSafe(pkgPath);
+        const mcpCfg = readJsonFileSafe(mcpPath);
+
+        const mcpServersObj =
+          mcpCfg?.mcpServers && typeof mcpCfg.mcpServers === 'object' && !Array.isArray(mcpCfg.mcpServers)
+            ? (mcpCfg.mcpServers as Record<string, unknown>)
+            : {};
+        const mcpServers = Object.keys(mcpServersObj).sort();
+
+        scan = scanPluginDirectory(fullPath);
+        compatibility = checkPluginDirectoryCompatibility(fullPath);
+
+        const logoCheck = resolveSafePluginLogoPath(fullPath, manifest?.logo);
+        localIcon = logoCheck.ok ? readValidatedLogoDataUri(logoCheck) : null;
+
+        components = {
+          skills: listSubdirsWithFile(path.join(fullPath, 'skills'), 'SKILL.md'),
+          rules: listMarkdownFiles(path.join(fullPath, 'rules')),
+          agents: listMarkdownFiles(path.join(fullPath, 'agents')),
+          hooks:
+            fs.existsSync(path.join(fullPath, 'hooks.json')) ||
+            fs.existsSync(path.join(fullPath, 'hooks', 'hooks.json')),
+          mcpServers,
+          hasLogo: logoCheck.ok,
+          hasMcpApp: scan.capabilities.includes('mcp-app'),
+        };
+
+        issues.push(...diskIssues);
+        setCachedDiskScan(fullPath, {
+          fingerprint,
+          expiresAt: now + PLUGIN_SCAN_CACHE_TTL_MS,
+          manifest,
+          pkg,
+          issues: diskIssues,
+          scan,
+          compatibility,
+          localIcon,
+          components,
+        });
+      }
+    }
 
     const name =
       typeof manifest?.name === 'string' && manifest.name.trim() ? manifest.name.trim() : entry.name;
@@ -354,32 +494,7 @@ export function scanInstalledPlugins(
           ? pkg.description.trim()
           : '';
 
-    const mcpServersObj =
-      mcpCfg?.mcpServers && typeof mcpCfg.mcpServers === 'object' && !Array.isArray(mcpCfg.mcpServers)
-        ? (mcpCfg.mcpServers as Record<string, unknown>)
-        : {};
-    const mcpServers = Object.keys(mcpServersObj).sort();
-
-    const scan = brokenSymlink
-      ? { capabilities: [], redLines: [], filesScanned: 0 }
-      : scanPluginDirectory(fullPath);
-
-    const compatibility = brokenSymlink ? undefined : checkPluginDirectoryCompatibility(fullPath);
-
-    const logoCheck = brokenSymlink ? { ok: false as const, reason: 'missing' as const } : resolveSafePluginLogoPath(fullPath, manifest?.logo);
-    const localIcon = logoCheck.ok ? readLocalLogoDataUri(fullPath, manifest?.logo) : null;
-
-    const components: PluginComponents = {
-      skills: brokenSymlink ? [] : listSubdirsWithFile(path.join(fullPath, 'skills'), 'SKILL.md'),
-      rules: brokenSymlink ? [] : listMarkdownFiles(path.join(fullPath, 'rules')),
-      agents: brokenSymlink ? [] : listMarkdownFiles(path.join(fullPath, 'agents')),
-      hooks: !brokenSymlink && fs.existsSync(path.join(fullPath, 'hooks.json')),
-      mcpServers,
-      hasLogo: logoCheck.ok,
-      hasMcpApp: scan.capabilities.includes('mcp-app'),
-    };
-
-    const managed = state.managed[entry.name];
+    const managed = Object.hasOwn(state.managed, entry.name) ? state.managed[entry.name] : undefined;
     const pkgName = typeof pkg?.name === 'string' ? pkg.name.trim() : undefined;
     const isPrivatePkg = pkg?.private === true;
     const isNonNpmInstall =
@@ -395,6 +510,9 @@ export function scanInstalledPlugins(
 
     const repository = normalizeRepoUrl(manifest?.repository ?? pkg?.repository) ?? catalogMatch?.url;
     const githubMatch = repository?.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
+    const github = [managed?.github, catalogMatch?.github, githubMatch?.[1]].find((s) =>
+      isValidGithubSlug(s?.trim()),
+    )?.trim();
 
     results.push({
       dir: entry.name,
@@ -414,7 +532,7 @@ export function scanInstalledPlugins(
       npm: allowPublicNpm
         ? (managed?.npm ?? catalogMatch?.npm ?? (pkgName && !pkgName.startsWith('@internal/') ? pkgName : undefined))
         : undefined,
-      github: managed?.github ?? catalogMatch?.github ?? githubMatch?.[1],
+      github,
       homepage:
         (typeof manifest?.homepage === 'string' ? manifest.homepage : undefined) ??
         (typeof pkg?.homepage === 'string' ? pkg.homepage : undefined) ??
@@ -426,10 +544,12 @@ export function scanInstalledPlugins(
       components,
       capabilities: scan.capabilities,
       capabilityRedLines: scan.redLines,
-      note: state.notes[entry.name],
+      note: Object.hasOwn(state.notes, entry.name) ? state.notes[entry.name] : undefined,
       group: findGroupForPlugin(state, entry.name),
       catalogMatchId: catalogMatch?.id,
-      dismissedUpdateVersion: state.dismissedUpdates[entry.name],
+      dismissedUpdateVersion: Object.hasOwn(state.dismissedUpdates, entry.name)
+        ? state.dismissedUpdates[entry.name]
+        : undefined,
       ...(compatibility ? { compatibility } : {}),
       issues,
     });

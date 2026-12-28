@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkVersionAlignment } from 'agy-plugin-kit/cli';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -91,73 +92,52 @@ function writeJson(filePath, data) {
 }
 
 export function checkVersionConsistency({ rootDir = DEFAULT_ROOT, expectedTag = '' } = {}) {
-  const errors = [];
-  const pkgPath = path.join(rootDir, 'package.json');
-  const pluginPath = path.join(rootDir, 'plugin.json');
-  const lockPath = path.join(rootDir, 'package-lock.json');
+  let aligned;
+  try {
+    aligned = checkVersionAlignment({
+      rootDir,
+      expectedTag: '',
+      requirePluginJson: true,
+      checkLockfile: true,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      version: null,
+      expectedVersion: null,
+      files: {
+        packageJson: null,
+        pluginJson: null,
+        packageLock: null,
+        packageLockRoot: null,
+      },
+      errors: [`Failed to parse version manifest: ${err instanceof Error ? err.message : String(err)}`],
+    };
+  }
 
   const files = {
-    packageJson: null,
-    pluginJson: null,
-    packageLock: null,
-    packageLockRoot: null,
+    packageJson: aligned.files.packageJson,
+    pluginJson: aligned.files.pluginJson,
+    packageLock: aligned.files.lockfileRoot,
+    packageLockRoot: aligned.files.lockfileSelf,
   };
+  const errors = [];
 
-  if (!fs.existsSync(pkgPath)) {
-    errors.push(`Missing package.json at ${pkgPath}`);
-  } else {
-    try {
-      const pkg = readJson(pkgPath);
-      files.packageJson = typeof pkg.version === 'string' ? pkg.version : null;
-      if (!files.packageJson || !SEMVER_RE.test(files.packageJson)) {
-        errors.push(`package.json has invalid version: ${JSON.stringify(pkg.version)}`);
-      }
-    } catch (err) {
-      errors.push(`Failed to parse package.json: ${err instanceof Error ? err.message : String(err)}`);
+  for (const err of aligned.errors) {
+    if (err.startsWith('plugin.json version (') && files.packageJson && files.pluginJson) {
+      errors.push(
+        `Version mismatch between package.json (${files.packageJson}) and plugin.json (${files.pluginJson})`,
+      );
+    } else {
+      errors.push(err);
     }
   }
 
-  if (!fs.existsSync(pluginPath)) {
-    errors.push(`Missing plugin.json at ${pluginPath}`);
-  } else {
-    try {
-      const plugin = readJson(pluginPath);
-      files.pluginJson = typeof plugin.version === 'string' ? plugin.version : null;
-      if (!files.pluginJson || !SEMVER_RE.test(files.pluginJson)) {
-        errors.push(`plugin.json has invalid version: ${JSON.stringify(plugin.version)}`);
-      }
-    } catch (err) {
-      errors.push(`Failed to parse plugin.json: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  if (files.packageJson && !SEMVER_RE.test(files.packageJson)) {
+    errors.push(`package.json has invalid version: ${JSON.stringify(files.packageJson)}`);
   }
-
-  if (files.packageJson && files.pluginJson && files.packageJson !== files.pluginJson) {
-    errors.push(
-      `Version mismatch between package.json (${files.packageJson}) and plugin.json (${files.pluginJson})`,
-    );
-  }
-
-  if (fs.existsSync(lockPath)) {
-    try {
-      const lock = readJson(lockPath);
-      files.packageLock = typeof lock.version === 'string' ? lock.version : null;
-      files.packageLockRoot =
-        lock.packages && lock.packages[''] && typeof lock.packages[''].version === 'string'
-          ? lock.packages[''].version
-          : null;
-      if (files.packageJson && files.packageLock && files.packageLock !== files.packageJson) {
-        errors.push(
-          `Version mismatch between package.json (${files.packageJson}) and package-lock.json (${files.packageLock})`,
-        );
-      }
-      if (files.packageJson && files.packageLockRoot && files.packageLockRoot !== files.packageJson) {
-        errors.push(
-          `Version mismatch between package.json (${files.packageJson}) and package-lock.json packages[""] (${files.packageLockRoot})`,
-        );
-      }
-    } catch (err) {
-      errors.push(`Failed to parse package-lock.json: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  if (files.pluginJson && !SEMVER_RE.test(files.pluginJson)) {
+    errors.push(`plugin.json has invalid version: ${JSON.stringify(files.pluginJson)}`);
   }
 
   let expectedVersion = null;

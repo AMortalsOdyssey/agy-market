@@ -322,7 +322,7 @@ describe('End-to-End MarketService: Install, Guard, Diagnostics & Backup', () =>
     expect(freshSvc.store.getState().notes['sample-tool']).toBe('My sample plugin');
 
     // 6. Uninstall removes directory
-    service.uninstall('sample-tool', { requireConfirm: false });
+    await service.uninstall('sample-tool', { requireConfirm: false });
     expect(fs.existsSync(path.join(pluginsDir, 'sample-tool'))).toBe(false);
   });
 });

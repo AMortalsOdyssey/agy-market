@@ -10,11 +10,14 @@ import {
   Package,
   RefreshCw,
   Settings,
+  ShieldAlert,
   Store,
+  X,
 } from 'lucide-react';
 import { bridge } from './bridge';
+import { callAppManageWithConfirm } from './confirm-manage';
 import { t } from './i18n';
-import type { AppServerState, Locale, PanelTab, QueueOperationItem } from './types';
+import type { AppServerState, ConfirmationChallenge, Locale, PanelTab, QueueOperationItem } from './types';
 import { BackupPanel } from './components/BackupPanel';
 import { DiagnosticsPanel } from './components/DiagnosticsPanel';
 import { DiscoverPanel } from './components/DiscoverPanel';
@@ -34,6 +37,10 @@ export const AppRoot: React.FC = () => {
   const [toast, setToast] = useState('');
   const [ops, setOps] = useState<QueueOperationItem[]>([]);
   const [opsOpen, setOpsOpen] = useState(false);
+  const [pendingChallenge, setPendingChallenge] = useState<{
+    challenge: ConfirmationChallenge;
+    resolve: (approved: boolean) => void;
+  } | null>(null);
   const queueRunningRef = useRef(false);
   const opsRef = useRef<QueueOperationItem[]>([]);
   const hasInitialStateRef = useRef(false);
@@ -163,6 +170,22 @@ export const AppRoot: React.FC = () => {
     void bridge.callTool('app_state', { op: 'patch_settings', patch: { locale: next } });
   };
 
+  const confirmChallenge = useCallback((challenge: ConfirmationChallenge): Promise<boolean> => {
+    return new Promise<boolean>((resolve) => {
+      setPendingChallenge((prev) => {
+        if (prev) prev.resolve(false);
+        return { challenge, resolve };
+      });
+    });
+  }, []);
+
+  const settleChallenge = useCallback((approved: boolean) => {
+    setPendingChallenge((prev) => {
+      if (prev) prev.resolve(approved);
+      return null;
+    });
+  }, []);
+
   const updateOps = useCallback((updater: (prev: QueueOperationItem[]) => QueueOperationItem[]) => {
     const next = updater(opsRef.current);
     opsRef.current = next;
@@ -183,7 +206,7 @@ export const AppRoot: React.FC = () => {
           prev.map((x) => (x.id === nextItem.id ? { ...x, status: 'running', startedAt, error: undefined } : x)),
         );
         try {
-          const res = await bridge.callTool('app_manage', nextItem.payload);
+          const res = await callAppManageWithConfirm(nextItem.payload, confirmChallenge);
           const finishedAt = Date.now();
           updateOps((prev) =>
             prev.map((x) =>
@@ -219,7 +242,7 @@ export const AppRoot: React.FC = () => {
         await fetchState(false);
       }
     }
-  }, [fetchState, updateOps]);
+  }, [confirmChallenge, fetchState, updateOps]);
 
   const enqueueOperations = useCallback(
     (
@@ -370,6 +393,7 @@ export const AppRoot: React.FC = () => {
             initialCategory={state.initial?.category}
             onRefresh={() => fetchState(false)}
             onToast={showToast}
+            onConfirmChallenge={confirmChallenge}
           />
         ) : activeTab === 'installed' ? (
           <InstalledPanel
@@ -379,6 +403,7 @@ export const AppRoot: React.FC = () => {
             onRefresh={() => fetchState(false)}
             onToast={showToast}
             onEnqueueOps={enqueueOperations}
+            onConfirmChallenge={confirmChallenge}
           />
         ) : activeTab === 'favorites' ? (
           <FavoritesPanel
@@ -386,6 +411,7 @@ export const AppRoot: React.FC = () => {
             locale={locale}
             onRefresh={() => fetchState(false)}
             onToast={showToast}
+            onConfirmChallenge={confirmChallenge}
           />
         ) : activeTab === 'backup' ? (
           <BackupPanel
@@ -420,6 +446,40 @@ export const AppRoot: React.FC = () => {
         onRetry={retryOperation}
         onClearSettled={clearSettledOperations}
       />
+
+      {pendingChallenge && (
+        <div className="modal-backdrop" style={{ zIndex: 1200 }} onClick={() => settleChallenge(false)}>
+          <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <ShieldAlert size={16} style={{ color: 'var(--text-danger, #dc2626)' }} />
+                {locale === 'zh' ? '安全能力二次确认' : 'Security Capability Confirmation'}
+              </h2>
+              <button className="btn btn-sm btn-icon" onClick={() => settleChallenge(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="alert alert-warn" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+              <strong>{pendingChallenge.challenge.summary}</strong>
+              <ul style={{ margin: '4px 0 0 18px', padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {pendingChallenge.challenge.risks.map((risk, idx) => (
+                  <li key={idx} style={{ wordBreak: 'break-word' }}>
+                    {risk}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+              <button className="btn" onClick={() => settleChallenge(false)}>
+                {locale === 'zh' ? '取消' : 'Cancel'}
+              </button>
+              <button className="btn btn-danger" onClick={() => settleChallenge(true)}>
+                {locale === 'zh' ? '我已了解风险，继续' : 'I Understand Risks, Proceed'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && <div className="toast">{toast}</div>}
     </div>

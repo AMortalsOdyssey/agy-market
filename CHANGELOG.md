@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.2.1] - 2026-12-28
+
+### Security / 安全加固
+- **registry,ssrf,github**: strictly validate `settings.npmRegistry` and `githubProxy` (blocking Windows `npm.cmd` shell injection and unvalidated SSRF across all npm/update/changelog/self-update callers); normalize trailing DNS dots and reject embedded userinfo in `assertSafeRemoteHttpsUrl`; enforce `isValidGithubSlug` across catalog/changelog/readme/update paths to prevent `GITHUB_TOKEN` exposure to traversal endpoints; redact top-level MCP server errors.
+- **red-lines,integrity,supply-chain**: enforce post-extraction static red-line confirmation on `updatePlugin` and UI `app_manage` with SHA-256 tarball digest binding (closing TOCTOU); verify npm `dist.integrity` (SRI SHA-512/384/256) before extraction; block installing/updating running `agy-market` itself; require `NEEDS_CONFIRMATION` for `catalogs:add` and cap local catalog files at 10 MiB; harden `extractTarballSafely` and reject symlinks in local copy mode.
+- **scanner**: replace regex comment stripping with a string/template-aware JS lexer, prioritize manifest entrypoints, scan large files in overlapping windows with exact line numbers, and expand detection (`npx -y`/`uvx`/`bunx`, `hooks/hooks.json`, indirect `eval`, `vm`, `http2`, extensionless shebang scripts).
+
+### Bug Fixes & Shared Core / 问题修复与底座升级
+- **presets,npm,installer**: implement real installation inside `market_manage(presets:apply)` and add `market_manage(update_all)`; fix scoped `@scope/pkg` lookups via abbreviated packuments; lock `uninstallPlugin` with `withFileLock`, make `linkLocal` atomic with rollback, add random nonces to staging/backup dirs, strip stale `#tag` on GitHub updates, and default fallback ref to `HEAD`.
+- **store,diagnostics,compat,ui**: guard group/store keys with `Object.hasOwn` and fix `mergeBackupState` empty `groupOrder` group loss; distinguish `os-mismatch`/`cpu-mismatch` diagnostics; fix `^0`/`^0.0` SemVer and Windows `PATH` parsing; fix `prune_favorites`, `SettingsPanel` sync, `DiagnosticsPanel` keys, and add interactive security confirmation modal in UI; upgrade to `agy-plugin-kit@^1.2.2`, reuse `writeJsonAtomic` in `snapshot.ts` and `checkVersionAlignment` in `bump-version.mjs`, and add directory-mtime caching to `inventory.ts`.
+- **ci,catalog**: align `ci.yml` to `npm ci --ignore-scripts`, add `timeout-minutes` to `release.yml`, and sync built-in `agy-dbtool`, `agy-sshtool`, and `agy-market` catalog versions to `1.2.1`.
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.2.0...v1.2.1
+
 ## [v1.2.0] - 2026-12-27
 
 ### Shared Core & Hardening / 共享底座与稳定性加固

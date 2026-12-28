@@ -82,7 +82,8 @@ function satisfiesComparator(ver: ParsedVersion, token: string): boolean | null 
     case '^': {
       if (cmp < 0) return false;
       if (target.major > 0) return ver.major === target.major;
-      if (target.minor > 0) return ver.major === 0 && ver.minor === target.minor;
+      if (numericParts.length === 1) return ver.major === 0;
+      if (target.minor > 0 || numericParts.length === 2) return ver.major === 0 && ver.minor === target.minor;
       return ver.major === 0 && ver.minor === 0 && ver.patch === target.patch;
     }
     case '~': {
@@ -162,7 +163,11 @@ export function resolveBinaryOnPath(
     return { available: cached.available, ...(cached.resolvedPath ? { resolvedPath: cached.resolvedPath } : {}) };
   }
 
-  const dirs = envPath.split(path.delimiter).filter(Boolean);
+  const delim = platform === 'win32' ? ';' : ':';
+  const dirs = envPath
+    .split(delim)
+    .map((d) => (platform === 'win32' ? d.trim().replace(/^"+|"+$/g, '') : d.trim()))
+    .filter(Boolean);
   const exts =
     platform === 'win32'
       ? (process.env['PATHEXT'] ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean)
@@ -291,7 +296,9 @@ export function checkPluginDirectoryCompatibility(
         const rawCmd = cfg.command.trim().replace(/\$\{PLUGIN_ROOT\}/g, pluginDir);
         if (seenCommands.has(rawCmd)) continue;
         seenCommands.add(rawCmd);
-        const res = resolveBin(rawCmd);
+        const hasPathSep = rawCmd.includes('/') || (platform === 'win32' && rawCmd.includes('\\'));
+        const lookupCmd = !path.isAbsolute(rawCmd) && hasPathSep ? path.resolve(pluginDir, rawCmd) : rawCmd;
+        const res = resolveBin(lookupCmd);
         checkedRuntimes.push({
           name: rawCmd,
           available: res.available,

@@ -36,6 +36,7 @@ import {
 import { z } from 'zod';
 import { asChannel } from '../channels/index.js';
 import { MARKET_VERSION, MarketActionError, MarketService } from '../manager.js';
+import { redactText } from '../store/index.js';
 import type { InstallSourceKind, MarketSettings } from '../types.js';
 
 export const APP_RESOURCE_URI = 'ui://agy-market/app.html';
@@ -72,6 +73,7 @@ const MARKET_QUERY_ACTIONS = [
 const MARKET_MANAGE_ACTIONS = [
   'install',
   'update',
+  'update_all',
   'uninstall',
   'clean_orphans',
   'manage_groups',
@@ -187,12 +189,13 @@ Read-only actions (never modifies disk state):
 
 Security & Guardrails:
 - NEVER hand-edit ~/.gemini/config/config.json. Present [<name>](customization://<dir>) to enable/disable plugins in Antigravity Customizations.
-- High-impact mutations (install, update, uninstall, backup_restore, clean_orphans, snapshots rollback, presets apply) return NEEDS_CONFIRMATION with a one-time SHA-256 challengeId (5-min TTL). Present the summary, source, and static capability/red-line risks to the user and ONLY retry with challenge_id after explicit user approval!
+- High-impact mutations (install, update, update_all, uninstall, catalogs add, backup_restore, clean_orphans, snapshots rollback, presets apply) return NEEDS_CONFIRMATION with a one-time SHA-256 challengeId (5-min TTL). Present the summary, source, and static capability/red-line risks to the user and ONLY retry with challenge_id after explicit user approval!
 - npm lifecycle scripts stay disabled (--ignore-scripts) by default (allow_scripts: false).
 
 Write actions:
 - install: install a plugin from catalog, npm, github, tarball, or local path (source_kind, spec, target_dir?, link_local?, allow_scripts?, challenge_id?).
 - update: update an installed plugin atomically (target, challenge_id?).
+- update_all: update all installed plugins with available updates (excluding agy-market itself) (challenge_id?).
 - uninstall: remove an installed plugin directory (target, challenge_id?).
 - clean_orphans: delete stale (>10m) .agy-market-tmp-* / .agy-market-bak-* directories (challenge_id?).
 - manage_groups: create/rename/delete groups or assign plugins (group_op, group_name, new_group_name?, target?, members?).
@@ -355,6 +358,7 @@ Write actions:
         linkLocal: { type: 'boolean' },
         allowLifecycleScripts: { type: 'boolean' },
         version: { type: 'string' },
+        challengeId: { type: 'string' },
       },
       required: ['op'],
     },
@@ -509,17 +513,65 @@ function okAppJson(data: unknown) {
   };
 }
 
+const BOUNDABLE_ARRAY_KEYS = ['items', 'matches', 'plugins', 'updates', 'recommendations', 'findings'] as const;
+
+function boundModelPayload(slim: unknown, maxBytes: number): { ok: true; data: unknown; truncated?: true } | null {
+  if (!slim || typeof slim !== 'object' || Array.isArray(slim)) return null;
+  const rec = slim as Record<string, unknown>;
+  for (const key of BOUNDABLE_ARRAY_KEYS) {
+    const arr = rec[key];
+    if (!Array.isArray(arr) || arr.length <= 1) continue;
+    // Binary search for the largest prefix of `arr` whose JSON fits within `maxBytes`
+    let lo = 1;
+    let hi = arr.length - 1;
+    let best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const candidate = { ok: true as const, data: { ...rec, [key]: arr.slice(0, mid) }, truncated: true as const };
+      if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= maxBytes) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (best > 0) {
+      return { ok: true, data: { ...rec, [key]: arr.slice(0, best) }, truncated: true };
+    }
+  }
+  return null;
+}
+
 function okModelJson(data: unknown) {
   const slim = stripDataUriIcons(data);
-  const payload = { ok: true, data: slim };
+  const payload = { ok: true as const, data: slim };
   const compact = JSON.stringify(payload);
+  if (Buffer.byteLength(compact, 'utf8') <= MAX_MODEL_TEXT_BYTES) {
+    return {
+      content: [{ type: 'text' as const, text: compact }],
+      structuredContent: payload,
+    };
+  }
+
+  const bounded = boundModelPayload(slim, MAX_MODEL_TEXT_BYTES);
+  if (bounded) {
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(bounded) }],
+      structuredContent: bounded,
+    };
+  }
+
   const trunc = truncateUtf8(compact, MAX_MODEL_TEXT_BYTES);
-  const text = trunc.truncated
-    ? `${trunc.text}\n...[truncated: ${trunc.keptBytes}/${trunc.originalBytes} bytes; narrow query or lower limit]`
-    : trunc.text;
+  const text = `${trunc.text}\n...[truncated: ${trunc.keptBytes}/${trunc.originalBytes} bytes; narrow query or lower limit]`;
   return {
     content: [{ type: 'text' as const, text }],
-    structuredContent: payload,
+    structuredContent: {
+      ok: true,
+      truncated: true,
+      keptBytes: trunc.keptBytes,
+      originalBytes: trunc.originalBytes,
+      preview: trunc.text,
+    },
   };
 }
 
@@ -796,10 +848,17 @@ export function createMarketMcpServer(service: MarketService): Server {
             });
             return okModelJson(out);
           }
+          case 'update_all': {
+            const out = await service.updateAll({
+              requireConfirm: true,
+              challengeId: a.challenge_id,
+            });
+            return okModelJson(out);
+          }
           case 'uninstall': {
             const target = (a.target ?? '').trim();
             if (!target) return errJson('INVALID_ARGUMENT', 'target is required');
-            const out = service.uninstall(target, {
+            const out = await service.uninstall(target, {
               requireConfirm: true,
               challengeId: a.challenge_id,
             });
@@ -851,13 +910,18 @@ export function createMarketMcpServer(service: MarketService): Server {
               return okModelJson({ sources: cat.sources, totalPlugins: cat.plugins.length });
             }
             if (op === 'add') {
-              const res = service.store.addUserCatalog({
-                id: a.catalog_id,
-                url: a.catalog_url,
-                file: a.catalog_file,
-              });
-              service.catalog.invalidate();
-              return res.ok ? okModelJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed to add catalog');
+              const res = service.addUserCatalog(
+                {
+                  id: a.catalog_id,
+                  url: a.catalog_url,
+                  file: a.catalog_file,
+                },
+                {
+                  requireConfirm: true,
+                  challengeId: a.challenge_id,
+                },
+              );
+              return okModelJson(res);
             }
             if (op === 'remove') {
               const res = service.store.removeUserCatalog(a.catalog_id ?? '');
@@ -933,7 +997,7 @@ export function createMarketMcpServer(service: MarketService): Server {
               const idOrName = (a.preset_id ?? a.preset_name ?? '').trim();
               if (!idOrName) return errJson('INVALID_ARGUMENT', 'preset_id or preset_name is required');
               return okModelJson(
-                service.prepareApplyPreset(idOrName, {
+                await service.applyPreset(idOrName, {
                   requireConfirm: true,
                   challengeId: a.challenge_id,
                 }),
@@ -1044,6 +1108,7 @@ export function createMarketMcpServer(service: MarketService): Server {
 
       if (toolName === 'app_manage') {
         const op = String(args.op ?? '');
+        const challengeId = typeof args.challengeId === 'string' ? args.challengeId : undefined;
         if (op === 'install') {
           const out = await service.install({
             sourceKind: String(args.sourceKind ?? 'catalog') as InstallSourceKind,
@@ -1053,29 +1118,24 @@ export function createMarketMcpServer(service: MarketService): Server {
             allowLifecycleScripts:
               typeof args.allowLifecycleScripts === 'boolean' ? args.allowLifecycleScripts : undefined,
             requireConfirm: false,
+            confirmOnRedLines: true,
+            challengeId,
           });
           return okAppJson(out);
         }
         if (op === 'update') {
-          const out = await service.updatePlugin(String(args.dir ?? ''), { requireConfirm: false });
+          const out = await service.updatePlugin(String(args.dir ?? ''), {
+            requireConfirm: false,
+            confirmOnRedLines: true,
+            challengeId,
+          });
           return okAppJson(out);
         }
         if (op === 'update_all') {
-          const updates = await service.checkUpdates(false);
-          const pending = updates.filter((u) => u.updateAvailable && !u.dismissed);
-          const results: Array<{ dir: string; ok: boolean; error?: string }> = [];
-          for (const item of pending) {
-            try {
-              await service.updatePlugin(item.dir, { requireConfirm: false });
-              results.push({ dir: item.dir, ok: true });
-            } catch (e) {
-              results.push({ dir: item.dir, ok: false, error: e instanceof Error ? e.message : String(e) });
-            }
-          }
-          return okAppJson({ results });
+          return okAppJson(await service.updateAll({ requireConfirm: false }));
         }
         if (op === 'uninstall') {
-          return okAppJson(service.uninstall(String(args.dir ?? ''), { requireConfirm: false }));
+          return okAppJson(await service.uninstall(String(args.dir ?? ''), { requireConfirm: false }));
         }
         if (op === 'check_updates') {
           const updates = await service.checkUpdates(false);
@@ -1099,9 +1159,23 @@ export function createMarketMcpServer(service: MarketService): Server {
           return okAppJson(service.store.toggleFavorite(String(args.pluginId ?? '')));
         }
         if (op === 'prune_favorites') {
-          const cat = await service.loadCatalog({ skipNetwork: true });
-          const valid = new Set(cat.plugins.map((p) => p.id));
-          return okAppJson({ removed: service.store.pruneFavorites(valid) });
+          const cat = await service.loadCatalog({ skipNetwork: false });
+          const failedSources = cat.sources.filter((s) => s.status === 'failed');
+          if (failedSources.length > 0) {
+            return okAppJson({
+              removed: [],
+              skipped: true,
+              failedSources: failedSources.map((s) => s.id),
+              reason:
+                'Skipped pruning because one or more enabled catalog sources failed to load / 部分启用的目录源加载失败，已跳过清理以防误删收藏',
+            });
+          }
+          const valid = new Set<string>();
+          for (const p of cat.plugins) {
+            valid.add(p.id.toLowerCase());
+            valid.add(p.name.toLowerCase());
+          }
+          return okAppJson({ removed: service.store.pruneFavorites(valid), skipped: false });
         }
         if (op === 'set_note') {
           return okAppJson({ notes: service.store.setNote(String(args.dir ?? ''), String(args.note ?? '')) });
@@ -1267,9 +1341,13 @@ export function createMarketMcpServer(service: MarketService): Server {
       return errJson('UNKNOWN_TOOL', `Unknown tool or operation: ${toolName}`);
     } catch (err) {
       if (err instanceof MarketActionError) {
-        return errJson(err.code, err.message, err.challenge ? { challenge: err.challenge } : undefined);
+        return errJson(
+          err.code,
+          redactText(err.message),
+          err.challenge ? { challenge: err.challenge } : undefined,
+        );
       }
-      return errJson('INTERNAL_ERROR', err instanceof Error ? err.message : String(err));
+      return errJson('INTERNAL_ERROR', redactText(err instanceof Error ? err.message : String(err)));
     }
   });
 

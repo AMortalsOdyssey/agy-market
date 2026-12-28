@@ -139,7 +139,7 @@ export const DiagnosticsPanel: React.FC<Props> = ({ locale, canSendMessage, onRe
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {report.findings.map((f, idx) => (
                 <div
-                  key={`${f.code}-${f.pluginDir ?? idx}`}
+                  key={`${f.code}-${f.pluginDir ?? 'global'}-${idx}`}
                   className={`alert ${
                     f.severity === 'error'
                       ? 'alert-danger'

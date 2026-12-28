@@ -2,7 +2,13 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareSemver } from '../plugins/installer.js';
-import { fetchWithTimeout, USER_AGENT } from './http.js';
+import {
+  assertSafeRemoteHttpsUrl,
+  fetchWithTimeout,
+  isValidGithubSlug,
+  resolveEffectiveNpmRegistry,
+  USER_AGENT,
+} from './http.js';
 import type { ChangelogCommit, ChangelogRelease, MarketSettings, PluginChangelogResult } from '../types.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -82,22 +88,24 @@ export async function fetchPluginChangelog(opts: {
   skipNetwork?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<PluginChangelogResult> {
-  const cacheKey = `${opts.pluginName.toLowerCase()}:${opts.github ?? ''}:${opts.npm ?? ''}:${opts.currentVersion ?? ''}:${opts.latestVersion ?? ''}`;
+  const rawGithub = opts.github?.trim() ?? '';
+  const validGithub = isValidGithubSlug(rawGithub) ? rawGithub : null;
+  const cacheKey = `${opts.pluginName.toLowerCase()}:${validGithub ?? ''}:${opts.npm ?? ''}:${opts.currentVersion ?? ''}:${opts.latestVersion ?? ''}`;
   const now = Date.now();
   const cached = getChangelogCached(cacheKey, now);
   if (cached) {
     return cached;
   }
 
-  const fallbackUrl = opts.github
-    ? `https://github.com/${opts.github}/releases`
+  const fallbackUrl = validGithub
+    ? `https://github.com/${validGithub}/releases`
     : opts.npm
       ? `https://www.npmjs.com/package/${opts.npm}?activeTab=versions`
       : undefined;
 
   // 1. Check daily synced updates-snapshot.json (zero API quota cost)
   const snapEntry = loadLocalUpdatesSnapshot(
-    [opts.github ?? '', opts.pluginName, opts.npm ?? ''],
+    [validGithub ?? '', opts.pluginName, opts.npm ?? ''],
     opts.snapshotPath,
   );
   if (snapEntry && (snapEntry.release || (snapEntry.commits && snapEntry.commits.length > 0))) {
@@ -126,7 +134,8 @@ export async function fetchPluginChangelog(opts: {
     };
   }
 
-  const doFetch = opts.fetchImpl ?? ((url: string, init?: RequestInit) => fetchWithTimeout(url, { ...init, timeoutMs: 8_000 }));
+  const doFetch = (url: string, init?: RequestInit & { ssrfSafe?: boolean | 'redirects' }) =>
+    fetchWithTimeout(url, { ...init, timeoutMs: 8_000, fetchImpl: opts.fetchImpl });
   const ghHeaders: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': USER_AGENT,
@@ -134,11 +143,12 @@ export async function fetchPluginChangelog(opts: {
   const ghToken = process.env['GITHUB_TOKEN'] || process.env['GH_TOKEN'];
   if (ghToken) ghHeaders.Authorization = `Bearer ${ghToken}`;
 
-  // 2. GitHub Releases API
-  if (opts.github) {
+  // 2. GitHub Releases API (only for strictly validated owner/repo slugs)
+  if (validGithub) {
     try {
-      const res = await doFetch(`https://api.github.com/repos/${opts.github}/releases?per_page=10`, {
+      const res = await doFetch(`https://api.github.com/repos/${validGithub}/releases?per_page=10`, {
         headers: ghHeaders,
+        ssrfSafe: 'redirects',
       });
       if (res.ok) {
         const raw = (await res.json()) as Array<{
@@ -187,8 +197,9 @@ export async function fetchPluginChangelog(opts: {
 
     // 3. Fallback: recent commits on default branch
     try {
-      const res = await doFetch(`https://api.github.com/repos/${opts.github}/commits?per_page=12`, {
+      const res = await doFetch(`https://api.github.com/repos/${validGithub}/commits?per_page=12`, {
         headers: ghHeaders,
+        ssrfSafe: 'redirects',
       });
       if (res.ok) {
         const raw = (await res.json()) as Array<{
@@ -204,14 +215,14 @@ export async function fetchPluginChangelog(opts: {
               sha: c.sha!.slice(0, 7),
               message: c.commit!.message!.split('\n')[0]!.trim(),
               date: c.commit?.author?.date ?? null,
-              url: c.html_url ?? `https://github.com/${opts.github}/commit/${c.sha}`,
+              url: c.html_url ?? `https://github.com/${validGithub}/commit/${c.sha}`,
             }));
           if (commits.length > 0) {
             const out: PluginChangelogResult = {
               source: 'github-commits',
               releases: [],
               commits,
-              url: `https://github.com/${opts.github}/commits`,
+              url: `https://github.com/${validGithub}/commits`,
               fetchedAt: new Date().toISOString(),
             };
             setChangelogCached(cacheKey, { expiresAt: now + CACHE_TTL_MS, data: out });
@@ -227,12 +238,14 @@ export async function fetchPluginChangelog(opts: {
   // 4. Fallback: npm publish timeline
   if (opts.npm) {
     try {
-      const baseRegistry = (
-        opts.settings.npmRegistry ||
-        (opts.settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org')
-      ).replace(/\/+$/, '');
-      const res = await doFetch(`${baseRegistry}/${encodeURIComponent(opts.npm)}`, {
+      const { registry: baseRegistry, isCustom } = resolveEffectiveNpmRegistry(opts.settings);
+      const npmUrl = `${baseRegistry}/${encodeURIComponent(opts.npm)}`;
+      if (isCustom) {
+        await assertSafeRemoteHttpsUrl(npmUrl);
+      }
+      const res = await doFetch(npmUrl, {
         headers: { Accept: 'application/json' },
+        ssrfSafe: isCustom ? true : 'redirects',
       });
       if (res.ok) {
         const data = (await res.json()) as { time?: Record<string, string> };

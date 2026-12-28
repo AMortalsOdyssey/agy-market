@@ -6,10 +6,15 @@ import {
   assertSafeRemoteHttpsUrl,
   fetchGithubText,
   fetchWithTimeout,
+  isValidGithubSlug,
   looksLikeHtmlErrorPage,
   readResponseBufferWithLimit,
+  resolveEffectiveNpmRegistry,
 } from '../net/http.js';
+import { compareSemver } from '../plugins/installer.js';
 import { redactText } from '../store/index.js';
+
+const MAX_CATALOG_BYTES = 10 * 1024 * 1024;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,7 +92,8 @@ function normalizeCategories(raw: unknown): string[] {
 function extractGithubSlug(url?: string): string | null {
   if (!url) return null;
   const m = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/i.exec(url.trim());
-  return m ? m[1]! : null;
+  if (!m || !isValidGithubSlug(m[1])) return null;
+  return m[1]!;
 }
 
 /**
@@ -100,15 +106,19 @@ export function parseExternalCatalogEntry(
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const name = typeof obj.name === 'string' ? obj.name.trim() : '';
-  const url = typeof obj.url === 'string' ? obj.url.trim() : typeof obj.homepage === 'string' ? obj.homepage.trim() : '';
-  if (!name || (!url && typeof obj.npm !== 'string' && typeof obj.github !== 'string')) return null;
+  const rawUrl = typeof obj.url === 'string' ? obj.url.trim() : typeof obj.homepage === 'string' ? obj.homepage.trim() : '';
+  const safeUrl = /^https:\/\//i.test(rawUrl) ? rawUrl : '';
+  const rawHomepage = typeof obj.homepage === 'string' ? obj.homepage.trim() : '';
+  const safeHomepage = /^https:\/\//i.test(rawHomepage) ? rawHomepage : undefined;
 
-  const github =
-    typeof obj.github === 'string' && obj.github.trim()
-      ? obj.github.trim()
-      : extractGithubSlug(url);
+  const rawGithub = typeof obj.github === 'string' ? obj.github.trim() : '';
+  const github = isValidGithubSlug(rawGithub) ? rawGithub : extractGithubSlug(safeUrl);
   const npm = typeof obj.npm === 'string' && obj.npm.trim() ? obj.npm.trim() : null;
-  const tarball = typeof obj.tarball === 'string' && obj.tarball.trim() ? obj.tarball.trim() : null;
+  const rawTarball = typeof obj.tarball === 'string' ? obj.tarball.trim() : '';
+  const tarball = /^https:\/\//i.test(rawTarball) ? rawTarball : null;
+
+  if (!name || (!safeUrl && !npm && !github)) return null;
+
   const owner =
     typeof obj.owner === 'string' && obj.owner.trim()
       ? obj.owner.trim()
@@ -134,8 +144,8 @@ export function parseExternalCatalogEntry(
     name,
     displayName: typeof obj.displayName === 'string' && obj.displayName.trim() ? obj.displayName.trim() : name,
     owner,
-    url: url || (github ? `https://github.com/${github}` : npm ? `https://www.npmjs.com/package/${npm}` : ''),
-    homepage: typeof obj.homepage === 'string' ? obj.homepage.trim() : undefined,
+    url: safeUrl || (github ? `https://github.com/${github}` : npm ? `https://www.npmjs.com/package/${npm}` : ''),
+    homepage: safeHomepage,
     categories: normalizeCategories(obj.categories ?? obj.category),
     description: normalizeLocalized(obj.description, name),
     npm,
@@ -193,10 +203,28 @@ async function fetchNpmDiscovery(
   settings: MarketSettings,
 ): Promise<{ plugins: CatalogPlugin[]; status: SourceStatus }> {
   const label: LocalizedText = { zh: 'npm 社区实时发现', en: 'npm Live Discovery' };
-  const baseRegistry = (
-    settings.npmRegistry ||
-    (settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org')
-  ).replace(/\/+$/, '');
+  let baseRegistry: string;
+  let isCustom: boolean;
+  try {
+    const resolved = resolveEffectiveNpmRegistry(settings);
+    baseRegistry = resolved.registry;
+    isCustom = resolved.isCustom;
+  } catch (err) {
+    return {
+      plugins: [],
+      status: {
+        id: 'npm-live',
+        kind: 'npm-live',
+        label,
+        where: settings.npmRegistry || '',
+        status: 'failed',
+        count: 0,
+        skipped: 0,
+        error: { code: 'policy', detail: redactText(err instanceof Error ? err.message : String(err)) },
+        checkedAt: new Date().toISOString(),
+      },
+    };
+  }
 
   if (!settings.enableNpmDiscovery) {
     return {
@@ -213,6 +241,27 @@ async function fetchNpmDiscovery(
     };
   }
 
+  if (isCustom) {
+    try {
+      await assertSafeRemoteHttpsUrl(baseRegistry);
+    } catch (err) {
+      return {
+        plugins: [],
+        status: {
+          id: 'npm-live',
+          kind: 'npm-live',
+          label,
+          where: baseRegistry,
+          status: 'failed',
+          count: 0,
+          skipped: 0,
+          error: { code: 'policy', detail: redactText(err instanceof Error ? err.message : String(err)) },
+          checkedAt: new Date().toISOString(),
+        },
+      };
+    }
+  }
+
   const queries = ['keywords:agy-plugin', 'keywords:antigravity-plugin'];
   const discovered = new Map<string, CatalogPlugin>();
   let skipped = 0;
@@ -221,7 +270,10 @@ async function fetchNpmDiscovery(
   for (const q of queries) {
     const searchUrl = `${baseRegistry}/-/v1/search?text=${encodeURIComponent(q)}&size=40`;
     try {
-      const res = await fetchWithTimeout(searchUrl, { timeoutMs: 8_000 });
+      const res = await fetchWithTimeout(searchUrl, {
+        timeoutMs: 8_000,
+        ssrfSafe: isCustom ? true : 'redirects',
+      });
       if (!res.ok) {
         lastErr = `HTTP ${res.status}`;
         continue;
@@ -300,6 +352,13 @@ async function loadExtraCatalog(
   let rawJson: unknown;
   try {
     if (cfg.file) {
+      const st = fs.statSync(cfg.file);
+      if (!st.isFile()) {
+        throw new Error('Local catalog path is not a regular file / 本地目录源不是普通文件');
+      }
+      if (st.size > MAX_CATALOG_BYTES) {
+        throw new Error(`Local catalog file exceeds maximum allowed size (${MAX_CATALOG_BYTES} bytes)`);
+      }
       const text = fs.readFileSync(cfg.file, 'utf8');
       rawJson = JSON.parse(text);
     } else if (cfg.url) {
@@ -322,7 +381,7 @@ async function loadExtraCatalog(
           },
         };
       }
-      const buf = await readResponseBufferWithLimit(res, 10 * 1024 * 1024);
+      const buf = await readResponseBufferWithLimit(res, MAX_CATALOG_BYTES);
       const text = buf.toString('utf8');
       if (looksLikeHtmlErrorPage(res.headers.get('content-type'), text)) {
         return {
@@ -426,8 +485,10 @@ function mergePluginEntry(merged: Map<string, CatalogPlugin>, item: CatalogPlugi
     merged.set(key, item);
     return;
   }
-  // Enrich existing curated entry with fresher live metadata without wiping curated copy
-  if (item.version) existing.version = item.version;
+  // Enrich existing curated entry with fresher live metadata without wiping curated copy or downgrading version
+  if (item.version && (!existing.version || compareSemver(item.version, existing.version) > 0)) {
+    existing.version = item.version;
+  }
   if (typeof item.stars === 'number') existing.stars = item.stars;
   if (typeof item.downloads === 'number') existing.downloads = item.downloads;
   if (item.npm && !existing.npm) existing.npm = item.npm;
@@ -494,9 +555,28 @@ function loadLocalSnapshot(
 async function fetchPublicSyncedCatalog(
   settings: MarketSettings,
 ): Promise<{ plugins: CatalogPlugin[]; categories: Record<string, LocalizedText>; status: SourceStatus }> {
-  const primaryUrl = (process.env['AGY_MARKET_CATALOG_URL']?.trim() || DEFAULT_PUBLIC_CATALOG_URL).replace(/\/+$/, '');
+  const customEnvUrl = process.env['AGY_MARKET_CATALOG_URL']?.trim() || '';
+  const isCustomPrimary = Boolean(customEnvUrl);
+  const primaryUrl = (customEnvUrl || DEFAULT_PUBLIC_CATALOG_URL).replace(/\/+$/, '');
   const rawFallbackUrl = DEFAULT_GITHUB_SNAPSHOT_RAW_URL;
   const source = { id: 'github-sync', label: GITHUB_SYNC_SOURCE_LABEL };
+
+  const fetchPrimary = async (): Promise<string> => {
+    if (isCustomPrimary) {
+      await assertSafeRemoteHttpsUrl(primaryUrl);
+    }
+    const res = await fetchWithTimeout(primaryUrl, {
+      timeoutMs: 8_000,
+      ssrfSafe: isCustomPrimary ? true : 'redirects',
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const buf = await readResponseBufferWithLimit(res, MAX_CATALOG_BYTES);
+    const text = buf.toString('utf8');
+    if (looksLikeHtmlErrorPage(res.headers.get('content-type'), text)) {
+      throw new Error('Received HTML instead of JSON');
+    }
+    return text;
+  };
 
   // In CN region, prefer proxy-capable raw GitHub snapshot first, then GitHub Pages;
   // in global region, prefer GitHub Pages CDN first, then raw GitHub snapshot.
@@ -514,29 +594,13 @@ async function fetchPublicSyncedCatalog(
           },
           {
             label: primaryUrl,
-            run: async () => {
-              const res = await fetchWithTimeout(primaryUrl, { timeoutMs: 8_000 });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const text = await res.text();
-              if (looksLikeHtmlErrorPage(res.headers.get('content-type'), text)) {
-                throw new Error('Received HTML instead of JSON');
-              }
-              return text;
-            },
+            run: fetchPrimary,
           },
         ]
       : [
           {
             label: primaryUrl,
-            run: async () => {
-              const res = await fetchWithTimeout(primaryUrl, { timeoutMs: 8_000 });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const text = await res.text();
-              if (looksLikeHtmlErrorPage(res.headers.get('content-type'), text)) {
-                throw new Error('Received HTML instead of JSON');
-              }
-              return text;
-            },
+            run: fetchPrimary,
           },
           {
             label: rawFallbackUrl,
@@ -596,7 +660,7 @@ async function fetchPublicSyncedCatalog(
 }
 
 export class CatalogService {
-  private cache: { data: LoadedCatalog; expiresAt: number; offlineOnly: boolean; snapshotKey: string } | null = null;
+  private cache: { data: LoadedCatalog; expiresAt: number; offlineOnly: boolean; cacheKey: string } | null = null;
   private inFlightOnline: { key: string; promise: Promise<LoadedCatalog> } | null = null;
   private inFlightOffline: { key: string; promise: Promise<LoadedCatalog> } | null = null;
   private generation = 0;
@@ -608,6 +672,27 @@ export class CatalogService {
     this.inFlightOffline = null;
   }
 
+  private buildCacheKey(
+    settings: MarketSettings,
+    userCatalogs: UserCatalogConfig[],
+    snapshotPath?: string,
+  ): string {
+    return JSON.stringify({
+      snapshotPath: snapshotPath ?? '',
+      region: settings.region,
+      githubProxy: settings.githubProxy,
+      npmRegistry: settings.npmRegistry,
+      enableNpmDiscovery: settings.enableNpmDiscovery,
+      envCatalogUrl: process.env['AGY_MARKET_CATALOG_URL']?.trim() ?? '',
+      userCatalogs: userCatalogs.map((c) => ({
+        id: c.id,
+        url: c.url ?? '',
+        file: c.file ?? '',
+        enabled: c.enabled,
+      })),
+    });
+  }
+
   async load(
     settings: MarketSettings,
     userCatalogs: UserCatalogConfig[],
@@ -615,14 +700,14 @@ export class CatalogService {
   ): Promise<LoadedCatalog> {
     const skipNetwork = Boolean(opts?.skipNetwork);
     const forceRefresh = Boolean(opts?.forceRefresh);
-    const snapshotKey = opts?.snapshotPath ?? '';
+    const cacheKey = this.buildCacheKey(settings, userCatalogs, opts?.snapshotPath);
     const now = Date.now();
 
     if (
       !forceRefresh &&
       this.cache &&
       now < this.cache.expiresAt &&
-      this.cache.snapshotKey === snapshotKey &&
+      this.cache.cacheKey === cacheKey &&
       (skipNetwork || !this.cache.offlineOnly)
     ) {
       return this.cache.data;
@@ -630,10 +715,10 @@ export class CatalogService {
 
     // Deduplicate concurrent identical requests
     if (!forceRefresh) {
-      if (this.inFlightOnline && this.inFlightOnline.key === snapshotKey) {
+      if (this.inFlightOnline && this.inFlightOnline.key === cacheKey) {
         return this.inFlightOnline.promise;
       }
-      if (skipNetwork && this.inFlightOffline && this.inFlightOffline.key === snapshotKey) {
+      if (skipNetwork && this.inFlightOffline && this.inFlightOffline.key === cacheKey) {
         return this.inFlightOffline.promise;
       }
     }
@@ -666,6 +751,18 @@ export class CatalogService {
         for (const item of localSnap.plugins) {
           mergePluginEntry(merged, item);
         }
+        if (skipNetwork) {
+          sources.push({
+            id: 'github-sync',
+            kind: 'github-sync',
+            label: GITHUB_SYNC_SOURCE_LABEL,
+            where: opts?.snapshotPath ?? 'bundled-snapshot',
+            status: 'ok',
+            count: localSnap.plugins.length,
+            skipped: 0,
+            checkedAt: new Date().toISOString(),
+          });
+        }
       }
 
       // 2 & 3. Live daily GitHub-synced public catalog + Live npm discovery (in parallel)
@@ -685,7 +782,9 @@ export class CatalogService {
           const key = item.name.toLowerCase();
           const existing = merged.get(key);
           if (existing) {
-            if (item.version) existing.version = item.version;
+            if (item.version && (!existing.version || compareSemver(item.version, existing.version) > 0)) {
+              existing.version = item.version;
+            }
             if (typeof item.downloads === 'number') existing.downloads = item.downloads;
           } else {
             merged.set(key, item);
@@ -718,14 +817,14 @@ export class CatalogService {
           !skipNetwork ||
           !this.cache ||
           this.cache.offlineOnly ||
-          this.cache.snapshotKey !== snapshotKey ||
+          this.cache.cacheKey !== cacheKey ||
           Date.now() >= this.cache.expiresAt;
         if (canReplace) {
           this.cache = {
             data: result,
             expiresAt: Date.now() + 5 * 60_000,
             offlineOnly: skipNetwork,
-            snapshotKey,
+            cacheKey,
           };
         }
       }
@@ -734,12 +833,12 @@ export class CatalogService {
 
     if (!forceRefresh) {
       if (skipNetwork) {
-        this.inFlightOffline = { key: snapshotKey, promise: run };
+        this.inFlightOffline = { key: cacheKey, promise: run };
         run.finally(() => {
           if (this.inFlightOffline?.promise === run) this.inFlightOffline = null;
         });
       } else {
-        this.inFlightOnline = { key: snapshotKey, promise: run };
+        this.inFlightOnline = { key: cacheKey, promise: run };
         run.finally(() => {
           if (this.inFlightOnline?.promise === run) this.inFlightOnline = null;
         });

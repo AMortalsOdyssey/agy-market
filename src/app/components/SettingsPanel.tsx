@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Clock, Copy, GitBranch, Globe, Plus, Radar, RefreshCw, Save, Server, Trash2 } from 'lucide-react';
 import { bridge } from '../bridge';
 import { pickLocalized, t } from '../i18n';
@@ -31,10 +31,32 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
     state.settings.updateChannel ?? state.effectiveChannel ?? 'stable',
   );
   const [maxSnapshots, setMaxSnapshots] = useState<number>(state.settings.maxSnapshots ?? 20);
+  const [dirty, setDirty] = useState(false);
   const [checkingSelf, setCheckingSelf] = useState(false);
   const [selfUpdate, setSelfUpdate] = useState<SelfUpdateInfo | undefined>(state.selfUpdate);
   const [probing, setProbing] = useState(false);
   const [lastProbe, setLastProbe] = useState<RegionProbeResult | undefined>(state.lastRegionProbe);
+
+  // Sync local form state with incoming server settings whenever user has no unsaved edits
+  useEffect(() => {
+    if (dirty) return;
+    setRegion(state.settings.region);
+    setGithubProxy(state.settings.githubProxy);
+    setNpmRegistry(state.settings.npmRegistry);
+    setEnableNpmDiscovery(state.settings.enableNpmDiscovery);
+    setAllowLifecycleScripts(state.settings.allowLifecycleScripts);
+    setAutoCheckIntervalHours(state.settings.autoCheckIntervalHours);
+    setUpdateChannel(state.settings.updateChannel ?? state.effectiveChannel ?? 'stable');
+    setMaxSnapshots(state.settings.maxSnapshots ?? 20);
+  }, [dirty, state.settings, state.effectiveChannel]);
+
+  useEffect(() => {
+    if (state.lastRegionProbe) setLastProbe(state.lastRegionProbe);
+  }, [state.lastRegionProbe]);
+
+  useEffect(() => {
+    if (state.selfUpdate) setSelfUpdate(state.selfUpdate);
+  }, [state.selfUpdate]);
 
   const [catMode, setCatMode] = useState<'url' | 'file'>('url');
   const [catId, setCatId] = useState('');
@@ -58,6 +80,7 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
         },
       });
       if (res.ok) {
+        setDirty(false);
         onToast(t(locale, 'settingsSaved'));
         await onRefresh(true);
       } else {
@@ -77,6 +100,7 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
       if (res.ok && res.data?.probe) {
         setLastProbe(res.data.probe);
         setRegion(res.data.probe.region);
+        setDirty(false);
         onToast(
           locale === 'zh'
             ? `测速完成：已自动选定 ${res.data.probe.region === 'cn' ? '中国大陆加速 (CN)' : '全球直连 (Global)'}（${res.data.probe.elapsedMs}ms）`
@@ -250,7 +274,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
               className="select"
               style={{ flex: 1, minWidth: 180 }}
               value={region}
-              onChange={(e) => setRegion(e.target.value as MarketSettings['region'])}
+              onChange={(e) => {
+                setRegion(e.target.value as MarketSettings['region']);
+                setDirty(true);
+              }}
             >
               <option value="global">{t(locale, 'regionGlobal')}</option>
               <option value="cn">{t(locale, 'regionCn')}</option>
@@ -282,9 +309,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
           <select
             className="select"
             value={String(autoCheckIntervalHours)}
-            onChange={(e) =>
-              setAutoCheckIntervalHours(Number(e.target.value) as MarketSettings['autoCheckIntervalHours'])
-            }
+            onChange={(e) => {
+              setAutoCheckIntervalHours(Number(e.target.value) as MarketSettings['autoCheckIntervalHours']);
+              setDirty(true);
+            }}
           >
             <option value="0">{locale === 'zh' ? '关闭（仅手动检查）' : 'Off (manual check only)'}</option>
             <option value="6">{locale === 'zh' ? '每 6 小时' : 'Every 6 hours'}</option>
@@ -305,7 +333,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
             className="input"
             value={githubProxy}
             placeholder="https://ghfast.top/"
-            onChange={(e) => setGithubProxy(e.target.value)}
+            onChange={(e) => {
+              setGithubProxy(e.target.value);
+              setDirty(true);
+            }}
           />
         </div>
 
@@ -315,7 +346,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
             className="input"
             value={npmRegistry}
             placeholder="https://registry.npmmirror.com"
-            onChange={(e) => setNpmRegistry(e.target.value)}
+            onChange={(e) => {
+              setNpmRegistry(e.target.value);
+              setDirty(true);
+            }}
           />
         </div>
 
@@ -323,7 +357,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
           <input
             type="checkbox"
             checked={enableNpmDiscovery}
-            onChange={(e) => setEnableNpmDiscovery(e.target.checked)}
+            onChange={(e) => {
+              setEnableNpmDiscovery(e.target.checked);
+              setDirty(true);
+            }}
           />
           {t(locale, 'npmDiscoveryLabel')}
         </label>
@@ -332,7 +369,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
           <input
             type="checkbox"
             checked={allowLifecycleScripts}
-            onChange={(e) => setAllowLifecycleScripts(e.target.checked)}
+            onChange={(e) => {
+              setAllowLifecycleScripts(e.target.checked);
+              setDirty(true);
+            }}
           />
           {t(locale, 'allowScriptsLabel')}
         </label>
@@ -346,7 +386,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
             min={1}
             max={100}
             value={maxSnapshots}
-            onChange={(e) => setMaxSnapshots(Math.max(1, Math.min(100, Number(e.target.value) || 20)))}
+            onChange={(e) => {
+              setMaxSnapshots(Math.max(1, Math.min(100, Number(e.target.value) || 20)));
+              setDirty(true);
+            }}
           />
         </div>
 
@@ -361,7 +404,10 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
               className="select"
               style={{ flex: 1, minWidth: 160 }}
               value={updateChannel}
-              onChange={(e) => setUpdateChannel(e.target.value as UpdateChannel)}
+              onChange={(e) => {
+                setUpdateChannel(e.target.value as UpdateChannel);
+                setDirty(true);
+              }}
             >
               <option value="stable">{locale === 'zh' ? 'Stable 稳定版 (latest)' : 'Stable (latest)'}</option>
               <option value="beta">{locale === 'zh' ? 'Beta 测试版 (beta)' : 'Beta (prerelease)'}</option>
