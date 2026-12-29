@@ -4,6 +4,7 @@ import { compareSemver } from '../plugins/installer.js';
 import {
   assertSafeRemoteHttpsUrl,
   fetchWithTimeout,
+  OFFICIAL_NPM_REGISTRY,
   resolveEffectiveNpmRegistry,
 } from '../net/http.js';
 import type { MarketSettings, SelfUpdateInfo, UpdateChannel } from '../types.js';
@@ -100,23 +101,35 @@ export async function checkSelfUpdate(opts: {
     return (await res.json()) as T;
   };
 
-  // 1. Try npm dist-tags first
+  // 1. Try npm dist-tags first (with automatic fallback from CN mirror to official registry)
   try {
     const { registry, isCustom } = resolveEffectiveNpmRegistry(opts.settings);
-    const npmUrl = `${registry}/${MARKET_PACKAGE_NAME}`;
-    if (isCustom) {
-      await assertSafeRemoteHttpsUrl(npmUrl);
-    }
-    const doc = await fetchJson<NpmDistTagsDoc>(
-      npmUrl,
-      { Accept: 'application/vnd.npm.install-v1+json' },
-      isCustom ? true : 'redirects',
-    );
-    const tagged = doc['dist-tags']?.[distTag];
-    if (typeof tagged === 'string' && tagged.trim()) {
-      latestVersion = tagged.trim();
-      source = 'npm';
-      releaseUrl = `https://www.npmjs.com/package/${MARKET_PACKAGE_NAME}/v/${encodeURIComponent(latestVersion)}`;
+    const candidateRegistries =
+      !isCustom && registry !== OFFICIAL_NPM_REGISTRY
+        ? [registry, OFFICIAL_NPM_REGISTRY]
+        : [registry];
+
+    for (const reg of candidateRegistries) {
+      try {
+        const npmUrl = `${reg}/${MARKET_PACKAGE_NAME}`;
+        if (isCustom) {
+          await assertSafeRemoteHttpsUrl(npmUrl);
+        }
+        const doc = await fetchJson<NpmDistTagsDoc>(
+          npmUrl,
+          { Accept: 'application/vnd.npm.install-v1+json' },
+          isCustom ? true : 'redirects',
+        );
+        const tagged = doc['dist-tags']?.[distTag];
+        if (typeof tagged === 'string' && tagged.trim()) {
+          latestVersion = tagged.trim();
+          source = 'npm';
+          releaseUrl = `https://www.npmjs.com/package/${MARKET_PACKAGE_NAME}/v/${encodeURIComponent(latestVersion)}`;
+          break;
+        }
+      } catch {
+        // Try next candidate registry
+      }
     }
   } catch {
     // Fallback to GitHub Releases

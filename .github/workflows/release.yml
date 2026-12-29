@@ -47,6 +47,9 @@ jobs:
           TAG="${{ inputs.tag || github.ref_name }}"
           node scripts/bump-version.mjs --check --tag "$TAG"
 
+      - name: Refresh bundled offline fallback catalog from agy-market-catalog
+        run: node scripts/fetch-catalog.mjs --out data/catalog-snapshot.json --allow-fallback
+
       - name: Verify typecheck, build, storefront & tests
         run: |
           npm run typecheck

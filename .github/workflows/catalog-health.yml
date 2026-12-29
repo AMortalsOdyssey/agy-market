@@ -1,7 +1,7 @@
 name: Catalog & Storefront Health
 
-# Runs ~3.5 hours after the daily sync-and-deploy workflow to verify the live
-# published plugins.json is valid and has not silently gone stale.
+# Runs ~3 hours after the daily sync & storefront deploy to verify both the
+# standalone agy-market-catalog repo and the live published storefront plugins.json.
 on:
   schedule:
     - cron: '45 6 * * *'
@@ -29,7 +29,19 @@ jobs:
         with:
           node-version: 22
 
-      - name: Validate live published catalog & freshness
+      - name: Validate standalone catalog repo (GitHub Raw)
+        run: |
+          node scripts/validate-catalog.mjs \
+            --url "https://raw.githubusercontent.com/Yawanaika/agy-market-catalog/main/plugins.json" \
+            --max-age-hours ${{ inputs.max_age_hours || 48 }}
+
+      - name: Validate standalone catalog repo (jsDelivr CDN)
+        run: |
+          node scripts/validate-catalog.mjs \
+            --url "https://cdn.jsdelivr.net/gh/Yawanaika/agy-market-catalog@main/plugins.json" \
+            --max-age-hours ${{ inputs.max_age_hours || 48 }}
+
+      - name: Validate live storefront published catalog & freshness
         env:
           SITE_ORIGIN: ${{ vars.AGY_SITE_ORIGIN || 'https://yawanaika.github.io/agy-market' }}
         run: |

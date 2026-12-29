@@ -96,6 +96,9 @@ export function validateSafeHttpsSettingUrl(raw: string, fieldName: string): str
   return trimmed;
 }
 
+export const OFFICIAL_NPM_REGISTRY = 'https://registry.npmjs.org';
+export const CN_NPM_REGISTRY = 'https://registry.npmmirror.com';
+
 export function resolveEffectiveNpmRegistry(settings: {
   npmRegistry?: string;
   region?: 'global' | 'cn';
@@ -106,7 +109,7 @@ export function resolveEffectiveNpmRegistry(settings: {
     return { registry: clean, isCustom: true };
   }
   return {
-    registry: settings.region === 'cn' ? 'https://registry.npmmirror.com' : 'https://registry.npmjs.org',
+    registry: settings.region === 'cn' ? CN_NPM_REGISTRY : OFFICIAL_NPM_REGISTRY,
     isCustom: false,
   };
 }
@@ -360,14 +363,26 @@ export function looksLikeHtmlErrorPage(contentType: string | null, previewText: 
 
 export async function fetchGithubText(
   canonicalUrl: string,
-  opts?: { region?: 'global' | 'cn'; customProxy?: string; timeoutMs?: number; maxBytes?: number },
+  opts?: {
+    region?: 'global' | 'cn';
+    customProxy?: string;
+    timeoutMs?: number;
+    maxBytes?: number;
+    headers?: Record<string, string>;
+    fetchImpl?: typeof fetch;
+  },
 ): Promise<{ text: string; urlUsed: string }> {
   const urls = buildGithubCandidateUrls(canonicalUrl, opts);
   const maxBytes = opts?.maxBytes ?? 10 * 1024 * 1024;
   let lastError = 'Unknown error';
   for (const url of urls) {
     try {
-      const res = await fetchWithTimeout(url, { timeoutMs: opts?.timeoutMs ?? 10_000, ssrfSafe: true });
+      const res = await fetchWithTimeout(url, {
+        timeoutMs: opts?.timeoutMs ?? 10_000,
+        ssrfSafe: true,
+        headers: opts?.headers,
+        fetchImpl: opts?.fetchImpl,
+      });
       if (!res.ok) {
         lastError = `HTTP ${res.status} (${url})`;
         continue;

@@ -44,6 +44,9 @@ export const AppRoot: React.FC = () => {
   const queueRunningRef = useRef(false);
   const opsRef = useRef<QueueOperationItem[]>([]);
   const hasInitialStateRef = useRef(false);
+  const connectedRef = useRef(false);
+  const pendingLiveSyncRef = useRef(false);
+  const initialLiveSyncTriggeredRef = useRef(false);
   const userLocaleChosenRef = useRef(false);
   const serverLocaleRef = useRef<Locale | undefined>(undefined);
   const catalogPageGenRef = useRef(0);
@@ -88,9 +91,38 @@ export const AppRoot: React.FC = () => {
     }
   }, []);
 
+  const fetchState = useCallback(
+    async (forceCatalog = false) => {
+      setRefreshing(true);
+      try {
+        const res = await bridge.callTool<AppServerState>('app_state', {
+          op: forceCatalog ? 'refresh_catalog' : 'get',
+        });
+        if (res.ok && res.data) {
+          hasInitialStateRef.current = true;
+          const gen = ++catalogPageGenRef.current;
+          setState(res.data);
+          if (res.data.settings?.locale === 'en' || res.data.settings?.locale === 'zh') {
+            serverLocaleRef.current = res.data.settings.locale;
+            if (!userLocaleChosenRef.current) {
+              setLocale(res.data.settings.locale);
+            }
+          }
+          if (typeof res.data.catalogTotal === 'number' && res.data.catalogTotal > res.data.catalog.length) {
+            void loadRemainingCatalogPages(res.data.catalog.length, res.data.catalogTotal, gen);
+          }
+        }
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [loadRemainingCatalogPages],
+  );
+
   const applyIncoming = useCallback(
     (st: AppServerState) => {
       hasInitialStateRef.current = true;
+      const gen = ++catalogPageGenRef.current;
       setState(st);
       if (st.settings?.locale === 'en' || st.settings?.locale === 'zh') {
         serverLocaleRef.current = st.settings.locale;
@@ -101,40 +133,21 @@ export const AppRoot: React.FC = () => {
       if (st.initial?.tab) {
         setActiveTab(st.initial.tab);
       }
+      // open_market_console returns an instant offline/cached snapshot; immediately trigger a background live sync once
+      if (st.catalogSyncedLive === false && !initialLiveSyncTriggeredRef.current) {
+        if (connectedRef.current) {
+          initialLiveSyncTriggeredRef.current = true;
+          void fetchState(false);
+        } else {
+          pendingLiveSyncRef.current = true;
+        }
+        return;
+      }
       if (typeof st.catalogTotal === 'number' && st.catalogTotal > st.catalog.length) {
-        const gen = ++catalogPageGenRef.current;
         void loadRemainingCatalogPages(st.catalog.length, st.catalogTotal, gen);
       }
     },
-    [loadRemainingCatalogPages],
-  );
-
-  const fetchState = useCallback(
-    async (forceCatalog = false) => {
-      setRefreshing(true);
-      try {
-        const res = await bridge.callTool<AppServerState>('app_state', {
-          op: forceCatalog ? 'refresh_catalog' : 'get',
-        });
-        if (res.ok && res.data) {
-          hasInitialStateRef.current = true;
-          setState(res.data);
-          if (res.data.settings?.locale === 'en' || res.data.settings?.locale === 'zh') {
-            serverLocaleRef.current = res.data.settings.locale;
-            if (!userLocaleChosenRef.current) {
-              setLocale(res.data.settings.locale);
-            }
-          }
-          if (typeof res.data.catalogTotal === 'number' && res.data.catalogTotal > res.data.catalog.length) {
-            const gen = ++catalogPageGenRef.current;
-            void loadRemainingCatalogPages(res.data.catalog.length, res.data.catalogTotal, gen);
-          }
-        }
-      } finally {
-        setRefreshing(false);
-      }
-    },
-    [loadRemainingCatalogPages],
+    [fetchState, loadRemainingCatalogPages],
   );
 
   useEffect(() => {
@@ -149,14 +162,18 @@ export const AppRoot: React.FC = () => {
     });
     void (async () => {
       const info = await bridge.connect();
+      connectedRef.current = true;
       setConnected(true);
       setCanUpdateContext(info.canUpdateContext);
       setCanSendMessage(info.canSendMessage);
       if (info.hostContext?.locale && !userLocaleChosenRef.current && !serverLocaleRef.current) {
         setLocale(info.hostContext.locale.toLowerCase().startsWith('zh') ? 'zh' : 'en');
       }
-      // Avoid redundant double startup RPC when open_market_console already pushed the initial snapshot
-      if (!hasInitialStateRef.current) {
+      // Avoid redundant double startup RPC when open_market_console already pushed a live snapshot;
+      // still run live sync when the initial snapshot came from offline/cached data.
+      if (!hasInitialStateRef.current || (pendingLiveSyncRef.current && !initialLiveSyncTriggeredRef.current)) {
+        pendingLiveSyncRef.current = false;
+        initialLiveSyncTriggeredRef.current = true;
         await fetchState(false);
       }
     })();

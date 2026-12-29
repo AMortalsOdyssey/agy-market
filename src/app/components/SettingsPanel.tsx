@@ -202,6 +202,13 @@ export const SettingsPanel: React.FC<Props> = ({ state, locale, onRefresh, onToa
                   <div className="muted" style={{ wordBreak: 'break-all' }}>
                     {src.where}
                   </div>
+                  {src.generatedAt && (
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      {locale === 'zh' ? '目录更新时间：' : 'Catalog updated: '}
+                      {src.generatedAt}
+                      {src.fallback ? (locale === 'zh' ? '（离线回退）' : ' (offline fallback)') : ''}
+                    </div>
+                  )}
                   {src.error && <div style={{ color: 'var(--text-danger)', fontSize: 11 }}>{src.error.detail}</div>}
                 </div>
                 {isUser && userCfg && (

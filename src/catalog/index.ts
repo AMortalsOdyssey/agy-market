@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeJsonAtomic } from 'agy-plugin-kit/io';
 import { BUILTIN_CATALOG, BUILTIN_CATEGORIES, BUILTIN_SOURCE_LABEL } from './builtin.js';
 import {
   assertSafeRemoteHttpsUrl,
@@ -15,14 +16,19 @@ import { compareSemver } from '../plugins/installer.js';
 import { redactText } from '../store/index.js';
 
 const MAX_CATALOG_BYTES = 10 * 1024 * 1024;
+const STALE_REMOTE_CATALOG_MS = 36 * 3_600_000;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PKG_ROOT = path.resolve(__dirname, '..', '..');
 
-export const DEFAULT_PUBLIC_CATALOG_URL = 'https://yawanaika.github.io/agy-market/plugins.json';
+export const DEFAULT_CATALOG_REPO = 'Yawanaika/agy-market-catalog';
+export const DEFAULT_PUBLIC_CATALOG_URL = 'https://yawanaika.github.io/agy-market-catalog/plugins.json';
+export const DEFAULT_CATALOG_CDN_URL =
+  'https://cdn.jsdelivr.net/gh/Yawanaika/agy-market-catalog@main/plugins.json';
 export const DEFAULT_GITHUB_SNAPSHOT_RAW_URL =
-  'https://raw.githubusercontent.com/Yawanaika/agy-market/main/data/catalog-snapshot.json';
+  'https://raw.githubusercontent.com/Yawanaika/agy-market-catalog/main/plugins.json';
+export const DEFAULT_LEGACY_PUBLIC_CATALOG_URL = 'https://yawanaika.github.io/agy-market/plugins.json';
 
 const GITHUB_SYNC_SOURCE_LABEL: LocalizedText = {
   zh: 'GitHub 每日同步目录',
@@ -42,6 +48,8 @@ export interface LoadedCatalog {
   categories: Record<string, LocalizedText>;
   sources: SourceStatus[];
   loadedAt: string;
+  generatedAt?: string;
+  offlineOnly: boolean;
 }
 
 const VALID_CAPABILITIES = new Set<CapabilityKind>([
@@ -502,15 +510,29 @@ function mergePluginEntry(merged: Map<string, CatalogPlugin>, item: CatalogPlugi
   if (item.capabilities && (!existing.capabilities || existing.capabilities.length === 0)) {
     existing.capabilities = item.capabilities;
   }
+  if (item.capabilityRedLines && item.capabilityRedLines.length > 0 && (!existing.capabilityRedLines || existing.capabilityRedLines.length === 0)) {
+    existing.capabilityRedLines = item.capabilityRedLines;
+  }
+  if (item.deprecated) {
+    existing.deprecated = true;
+    if (item.replacement) existing.replacement = item.replacement;
+  }
   if (item.keywords && item.keywords.length > 0 && (!existing.keywords || existing.keywords.length === 0)) {
     existing.keywords = item.keywords;
   }
 }
 
+interface ParsedCatalogDocument {
+  plugins: CatalogPlugin[];
+  categories: Record<string, LocalizedText>;
+  skipped: number;
+  generatedAt?: string;
+}
+
 function parseCatalogDocument(
   rawJson: unknown,
   source: { id: string; label: LocalizedText },
-): { plugins: CatalogPlugin[]; categories: Record<string, LocalizedText>; skipped: number } | null {
+): ParsedCatalogDocument | null {
   const rawPlugins = Array.isArray(rawJson)
     ? rawJson
     : rawJson && typeof rawJson === 'object' && Array.isArray((rawJson as { plugins?: unknown }).plugins)
@@ -519,12 +541,22 @@ function parseCatalogDocument(
   if (!rawPlugins) return null;
 
   const categories: Record<string, LocalizedText> = {};
+  let generatedAt: string | undefined;
   if (rawJson && typeof rawJson === 'object' && !Array.isArray(rawJson)) {
-    const rawCats = (rawJson as { categories?: unknown }).categories;
+    const rec = rawJson as { categories?: unknown; generatedAt?: unknown; fetchedAt?: unknown };
+    const rawCats = rec.categories;
     if (rawCats && typeof rawCats === 'object' && !Array.isArray(rawCats)) {
       for (const [k, v] of Object.entries(rawCats as Record<string, unknown>)) {
         categories[k.toLowerCase()] = normalizeLocalized(v, k);
       }
+    }
+    const rawTs = typeof rec.generatedAt === 'string' && rec.generatedAt.trim()
+      ? rec.generatedAt.trim()
+      : typeof rec.fetchedAt === 'string' && rec.fetchedAt.trim()
+        ? rec.fetchedAt.trim()
+        : undefined;
+    if (rawTs && !Number.isNaN(Date.parse(rawTs))) {
+      generatedAt = rawTs;
     }
   }
 
@@ -535,39 +567,112 @@ function parseCatalogDocument(
     if (parsed) plugins.push(parsed);
     else skipped += 1;
   }
-  return { plugins, categories, skipped };
+  return { plugins, categories, skipped, generatedAt };
+}
+
+interface OfflineSnapshotResult {
+  plugins: CatalogPlugin[];
+  categories: Record<string, LocalizedText>;
+  where: string;
+  generatedAt?: string;
 }
 
 function loadLocalSnapshot(
   snapshotPath = path.join(PKG_ROOT, 'data', 'catalog-snapshot.json'),
-): { plugins: CatalogPlugin[]; categories: Record<string, LocalizedText> } | null {
-  if (!fs.existsSync(snapshotPath)) return null;
+  whereLabel?: string,
+): OfflineSnapshotResult | null {
+  if (!snapshotPath || !fs.existsSync(snapshotPath)) return null;
   try {
+    const st = fs.statSync(snapshotPath);
+    if (!st.isFile() || st.size > MAX_CATALOG_BYTES) return null;
     const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as unknown;
     const parsed = parseCatalogDocument(raw, { id: 'github-sync', label: GITHUB_SYNC_SOURCE_LABEL });
-    if (!parsed) return null;
-    return { plugins: parsed.plugins, categories: parsed.categories };
+    if (!parsed || parsed.plugins.length === 0) return null;
+    return {
+      plugins: parsed.plugins,
+      categories: parsed.categories,
+      where: whereLabel ?? snapshotPath,
+      generatedAt: parsed.generatedAt,
+    };
   } catch {
     return null;
   }
 }
 
+function saveDiskCachedCatalog(
+  cacheFilePath: string | undefined,
+  data: {
+    plugins: CatalogPlugin[];
+    categories: Record<string, LocalizedText>;
+    generatedAt?: string;
+    sourceUrl: string;
+  },
+): void {
+  if (!cacheFilePath) return;
+  try {
+    writeJsonAtomic(cacheFilePath, {
+      schema: 'agy-market/catalog/v1',
+      generatedAt: data.generatedAt ?? new Date().toISOString(),
+      fetchedAt: new Date().toISOString(),
+      sourceUrl: data.sourceUrl,
+      count: data.plugins.length,
+      categories: data.categories,
+      plugins: data.plugins,
+    });
+  } catch {
+    // Non-fatal: e.g. read-only filesystem or test stub directory
+  }
+}
+
+function pickBestOfflineSnapshot(
+  cacheFilePath: string | undefined,
+  explicitSnapshotPath: string | undefined,
+): OfflineSnapshotResult | null {
+  const defaultBundledPath = path.join(PKG_ROOT, 'data', 'catalog-snapshot.json');
+  const bundled = loadLocalSnapshot(
+    explicitSnapshotPath ?? defaultBundledPath,
+    explicitSnapshotPath ?? 'bundled-snapshot',
+  );
+  const cached = cacheFilePath ? loadLocalSnapshot(cacheFilePath, 'cached-snapshot') : null;
+
+  if (cached && bundled) {
+    const cachedMs = cached.generatedAt ? Date.parse(cached.generatedAt) : Number.NaN;
+    const bundledMs = bundled.generatedAt ? Date.parse(bundled.generatedAt) : Number.NaN;
+    if (Number.isFinite(cachedMs) && Number.isFinite(bundledMs)) {
+      return cachedMs >= bundledMs ? cached : bundled;
+    }
+    if (Number.isFinite(cachedMs)) return cached;
+    if (Number.isFinite(bundledMs)) return bundled;
+    return cached;
+  }
+  return cached ?? bundled;
+}
+
 async function fetchPublicSyncedCatalog(
   settings: MarketSettings,
-): Promise<{ plugins: CatalogPlugin[]; categories: Record<string, LocalizedText>; status: SourceStatus }> {
+  opts?: { forceRefresh?: boolean },
+): Promise<{
+  plugins: CatalogPlugin[];
+  categories: Record<string, LocalizedText>;
+  generatedAt?: string;
+  status: SourceStatus;
+}> {
   const customEnvUrl = process.env['AGY_MARKET_CATALOG_URL']?.trim() || '';
   const isCustomPrimary = Boolean(customEnvUrl);
-  const primaryUrl = (customEnvUrl || DEFAULT_PUBLIC_CATALOG_URL).replace(/\/+$/, '');
-  const rawFallbackUrl = DEFAULT_GITHUB_SNAPSHOT_RAW_URL;
+  const customUrl = customEnvUrl.replace(/\/+$/, '');
   const source = { id: 'github-sync', label: GITHUB_SYNC_SOURCE_LABEL };
+  const extraHeaders: Record<string, string> | undefined = opts?.forceRefresh
+    ? { 'Cache-Control': 'no-cache', Pragma: 'no-cache' }
+    : undefined;
 
-  const fetchPrimary = async (): Promise<string> => {
-    if (isCustomPrimary) {
-      await assertSafeRemoteHttpsUrl(primaryUrl);
+  const fetchDirectJson = async (url: string, ssrfSafe: boolean | 'redirects'): Promise<string> => {
+    if (ssrfSafe === true) {
+      await assertSafeRemoteHttpsUrl(url);
     }
-    const res = await fetchWithTimeout(primaryUrl, {
+    const res = await fetchWithTimeout(url, {
       timeoutMs: 8_000,
-      ssrfSafe: isCustomPrimary ? true : 'redirects',
+      ssrfSafe,
+      headers: extraHeaders,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const buf = await readResponseBufferWithLimit(res, MAX_CATALOG_BYTES);
@@ -578,42 +683,58 @@ async function fetchPublicSyncedCatalog(
     return text;
   };
 
-  // In CN region, prefer proxy-capable raw GitHub snapshot first, then GitHub Pages;
-  // in global region, prefer GitHub Pages CDN first, then raw GitHub snapshot.
-  const attempts: Array<{ label: string; run: () => Promise<string> }> =
-    settings.region === 'cn'
-      ? [
-          {
-            label: rawFallbackUrl,
-            run: async () =>
-              (await fetchGithubText(rawFallbackUrl, {
-                region: settings.region,
-                customProxy: settings.githubProxy,
-                timeoutMs: 8_000,
-              })).text,
-          },
-          {
-            label: primaryUrl,
-            run: fetchPrimary,
-          },
-        ]
-      : [
-          {
-            label: primaryUrl,
-            run: fetchPrimary,
-          },
-          {
-            label: rawFallbackUrl,
-            run: async () =>
-              (await fetchGithubText(rawFallbackUrl, {
-                region: settings.region,
-                customProxy: settings.githubProxy,
-                timeoutMs: 8_000,
-              })).text,
-          },
-        ];
+  const rawAttempt = {
+    label: DEFAULT_GITHUB_SNAPSHOT_RAW_URL,
+    run: async () =>
+      (await fetchGithubText(DEFAULT_GITHUB_SNAPSHOT_RAW_URL, {
+        region: settings.region,
+        customProxy: settings.githubProxy,
+        timeoutMs: 8_000,
+        headers: extraHeaders,
+      })).text,
+  };
+  const cdnAttempt = {
+    label: DEFAULT_CATALOG_CDN_URL,
+    run: () => fetchDirectJson(DEFAULT_CATALOG_CDN_URL, 'redirects'),
+  };
+  const pagesAttempt = {
+    label: DEFAULT_PUBLIC_CATALOG_URL,
+    run: () => fetchDirectJson(DEFAULT_PUBLIC_CATALOG_URL, 'redirects'),
+  };
+  const legacyPagesAttempt = {
+    label: DEFAULT_LEGACY_PUBLIC_CATALOG_URL,
+    run: () => fetchDirectJson(DEFAULT_LEGACY_PUBLIC_CATALOG_URL, 'redirects'),
+  };
+
+  // Order candidates by region & proxy availability:
+  // - Custom AGY_MARKET_CATALOG_URL always goes first (with strict SSRF check).
+  // - CN: prefer explicit custom GitHub proxy if configured, otherwise jsDelivr CDN (purged daily) -> proxy-capable raw -> Pages -> legacy Pages.
+  // - Global: prefer GitHub raw (~5 min TTL, always immediately fresh) -> catalog Pages -> jsDelivr CDN -> legacy Pages.
+  const attempts: Array<{ label: string; run: () => Promise<string> }> = [];
+  if (isCustomPrimary) {
+    attempts.push({
+      label: customUrl,
+      run: () => fetchDirectJson(customUrl, true),
+    });
+  }
+  if (settings.region === 'cn') {
+    if (settings.githubProxy?.trim()) {
+      attempts.push(rawAttempt, cdnAttempt, pagesAttempt, legacyPagesAttempt);
+    } else {
+      attempts.push(cdnAttempt, rawAttempt, pagesAttempt, legacyPagesAttempt);
+    }
+  } else {
+    attempts.push(rawAttempt, pagesAttempt, cdnAttempt, legacyPagesAttempt);
+  }
 
   let lastErr = '';
+  let bestCandidate: {
+    parsed: ParsedCatalogDocument;
+    where: string;
+    generatedAtMs: number;
+  } | null = null;
+  const nowMs = Date.now();
+
   for (const attempt of attempts) {
     try {
       const text = await attempt.run();
@@ -623,23 +744,55 @@ async function fetchPublicSyncedCatalog(
         lastErr = 'Catalog JSON empty or invalid';
         continue;
       }
-      return {
-        plugins: parsed.plugins,
-        categories: parsed.categories,
-        status: {
-          id: 'github-sync',
-          kind: 'github-sync',
-          label: GITHUB_SYNC_SOURCE_LABEL,
-          where: attempt.label,
-          status: 'ok',
-          count: parsed.plugins.length,
-          skipped: parsed.skipped,
-          checkedAt: new Date().toISOString(),
-        },
-      };
+      const generatedAtMs = parsed.generatedAt ? Date.parse(parsed.generatedAt) : Number.NaN;
+      const isFreshOrUntimestamped =
+        !Number.isFinite(generatedAtMs) || nowMs - generatedAtMs <= STALE_REMOTE_CATALOG_MS;
+
+      if (isFreshOrUntimestamped) {
+        return {
+          plugins: parsed.plugins,
+          categories: parsed.categories,
+          generatedAt: parsed.generatedAt,
+          status: {
+            id: 'github-sync',
+            kind: 'github-sync',
+            label: GITHUB_SYNC_SOURCE_LABEL,
+            where: attempt.label,
+            status: 'ok',
+            count: parsed.plugins.length,
+            skipped: parsed.skipped,
+            checkedAt: new Date().toISOString(),
+            ...(parsed.generatedAt ? { generatedAt: parsed.generatedAt } : {}),
+          },
+        };
+      }
+
+      // Candidate succeeded but appears stale (>36h old): keep the freshest candidate and check remaining mirrors
+      if (!bestCandidate || generatedAtMs > bestCandidate.generatedAtMs) {
+        bestCandidate = { parsed, where: attempt.label, generatedAtMs };
+      }
     } catch (err) {
       lastErr = redactText(err instanceof Error ? err.message : String(err));
     }
+  }
+
+  if (bestCandidate) {
+    return {
+      plugins: bestCandidate.parsed.plugins,
+      categories: bestCandidate.parsed.categories,
+      generatedAt: bestCandidate.parsed.generatedAt,
+      status: {
+        id: 'github-sync',
+        kind: 'github-sync',
+        label: GITHUB_SYNC_SOURCE_LABEL,
+        where: bestCandidate.where,
+        status: 'ok',
+        count: bestCandidate.parsed.plugins.length,
+        skipped: bestCandidate.parsed.skipped,
+        checkedAt: new Date().toISOString(),
+        ...(bestCandidate.parsed.generatedAt ? { generatedAt: bestCandidate.parsed.generatedAt } : {}),
+      },
+    };
   }
 
   return {
@@ -649,7 +802,7 @@ async function fetchPublicSyncedCatalog(
       id: 'github-sync',
       kind: 'github-sync',
       label: GITHUB_SYNC_SOURCE_LABEL,
-      where: primaryUrl,
+      where: isCustomPrimary ? customUrl : DEFAULT_GITHUB_SNAPSHOT_RAW_URL,
       status: 'failed',
       count: 0,
       skipped: 0,
@@ -660,10 +813,15 @@ async function fetchPublicSyncedCatalog(
 }
 
 export class CatalogService {
+  private readonly defaultCacheFilePath?: string;
   private cache: { data: LoadedCatalog; expiresAt: number; offlineOnly: boolean; cacheKey: string } | null = null;
   private inFlightOnline: { key: string; promise: Promise<LoadedCatalog> } | null = null;
   private inFlightOffline: { key: string; promise: Promise<LoadedCatalog> } | null = null;
   private generation = 0;
+
+  constructor(opts?: { cacheFilePath?: string }) {
+    this.defaultCacheFilePath = opts?.cacheFilePath;
+  }
 
   invalidate(): void {
     this.generation += 1;
@@ -676,9 +834,11 @@ export class CatalogService {
     settings: MarketSettings,
     userCatalogs: UserCatalogConfig[],
     snapshotPath?: string,
+    cacheFilePath?: string,
   ): string {
     return JSON.stringify({
       snapshotPath: snapshotPath ?? '',
+      cacheFilePath: cacheFilePath ?? '',
       region: settings.region,
       githubProxy: settings.githubProxy,
       npmRegistry: settings.npmRegistry,
@@ -696,11 +856,12 @@ export class CatalogService {
   async load(
     settings: MarketSettings,
     userCatalogs: UserCatalogConfig[],
-    opts?: { forceRefresh?: boolean; skipNetwork?: boolean; snapshotPath?: string },
+    opts?: { forceRefresh?: boolean; skipNetwork?: boolean; snapshotPath?: string; cacheFilePath?: string },
   ): Promise<LoadedCatalog> {
     const skipNetwork = Boolean(opts?.skipNetwork);
     const forceRefresh = Boolean(opts?.forceRefresh);
-    const cacheKey = this.buildCacheKey(settings, userCatalogs, opts?.snapshotPath);
+    const effectiveCachePath = opts?.cacheFilePath ?? (opts?.snapshotPath ? undefined : this.defaultCacheFilePath);
+    const cacheKey = this.buildCacheKey(settings, userCatalogs, opts?.snapshotPath, effectiveCachePath);
     const now = Date.now();
 
     if (
@@ -728,6 +889,7 @@ export class CatalogService {
       const merged = new Map<string, CatalogPlugin>();
       const categories: Record<string, LocalizedText> = { ...BUILTIN_CATEGORIES };
       const sources: SourceStatus[] = [];
+      let catalogGeneratedAt: string | undefined;
 
       // 1. Built-in curated catalog (always available offline)
       for (const p of BUILTIN_CATALOG) {
@@ -744,37 +906,61 @@ export class CatalogService {
         checkedAt: new Date().toISOString(),
       });
 
-      // 1b. Local bundled/checked-in GitHub sync snapshot (offline fallback)
-      const localSnap = loadLocalSnapshot(opts?.snapshotPath);
-      if (localSnap) {
-        Object.assign(categories, localSnap.categories);
-        for (const item of localSnap.plugins) {
-          mergePluginEntry(merged, item);
-        }
-        if (skipNetwork) {
+      // 2 & 3. Offline fast snapshot OR live daily catalog + live npm discovery
+      if (skipNetwork) {
+        const bestOffline = pickBestOfflineSnapshot(effectiveCachePath, opts?.snapshotPath);
+        if (bestOffline) {
+          catalogGeneratedAt = bestOffline.generatedAt;
+          Object.assign(categories, bestOffline.categories);
+          for (const item of bestOffline.plugins) {
+            mergePluginEntry(merged, item);
+          }
           sources.push({
             id: 'github-sync',
             kind: 'github-sync',
             label: GITHUB_SYNC_SOURCE_LABEL,
-            where: opts?.snapshotPath ?? 'bundled-snapshot',
+            where: bestOffline.where,
             status: 'ok',
-            count: localSnap.plugins.length,
+            count: bestOffline.plugins.length,
             skipped: 0,
             checkedAt: new Date().toISOString(),
+            ...(bestOffline.generatedAt ? { generatedAt: bestOffline.generatedAt } : {}),
           });
         }
-      }
-
-      // 2 & 3. Live daily GitHub-synced public catalog + Live npm discovery (in parallel)
-      if (!skipNetwork) {
+      } else {
         const [syncedRes, npmRes] = await Promise.all([
-          fetchPublicSyncedCatalog(settings),
+          fetchPublicSyncedCatalog(settings, { forceRefresh }),
           fetchNpmDiscovery(settings),
         ]);
-        sources.push(syncedRes.status);
-        Object.assign(categories, syncedRes.categories);
-        for (const item of syncedRes.plugins) {
-          mergePluginEntry(merged, item);
+
+        if (syncedRes.status.status === 'ok') {
+          catalogGeneratedAt = syncedRes.generatedAt;
+          sources.push(syncedRes.status);
+          Object.assign(categories, syncedRes.categories);
+          for (const item of syncedRes.plugins) {
+            mergePluginEntry(merged, item);
+          }
+          saveDiskCachedCatalog(effectiveCachePath, {
+            plugins: syncedRes.plugins,
+            categories: syncedRes.categories,
+            generatedAt: syncedRes.generatedAt,
+            sourceUrl: syncedRes.status.where,
+          });
+        } else {
+          // Remote unavailable: fall back to freshest local disk cache or bundled snapshot
+          const bestOffline = pickBestOfflineSnapshot(effectiveCachePath, opts?.snapshotPath);
+          if (bestOffline) {
+            catalogGeneratedAt = bestOffline.generatedAt;
+            Object.assign(categories, bestOffline.categories);
+            for (const item of bestOffline.plugins) {
+              mergePluginEntry(merged, item);
+            }
+          }
+          sources.push({
+            ...syncedRes.status,
+            ...(bestOffline ? { fallback: true } : {}),
+            ...(bestOffline?.generatedAt ? { generatedAt: bestOffline.generatedAt } : {}),
+          });
         }
 
         sources.push(npmRes.status);
@@ -809,6 +995,8 @@ export class CatalogService {
         categories,
         sources,
         loadedAt: new Date().toISOString(),
+        ...(catalogGeneratedAt ? { generatedAt: catalogGeneratedAt } : {}),
+        offlineOnly: skipNetwork,
       };
 
       // Only commit cache if not invalidated while in flight; never let an offline load downgrade a fresh online cache

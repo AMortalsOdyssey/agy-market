@@ -1083,7 +1083,7 @@ export async function buildSite(opts = {}) {
   for (const p of BUILTIN_CATALOG) {
     merged.set(p.name.toLowerCase(), { ...p, slug: slugOf(p) });
   }
-  const snapshotFile = path.join(ROOT, 'data', 'catalog-snapshot.json');
+  const snapshotFile = path.resolve(opts.catalogPath ?? path.join(ROOT, 'data', 'catalog-snapshot.json'));
   if (fs.existsSync(snapshotFile)) {
     try {
       const snap = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
@@ -1342,7 +1342,8 @@ const isEntrypoint =
 if (isEntrypoint) {
   const outArg = parseFlag(process.argv.slice(2), '--out');
   const originArg = parseFlag(process.argv.slice(2), '--origin');
-  buildSite({ outDir: outArg, origin: originArg })
+  const catalogArg = parseFlag(process.argv.slice(2), '--catalog');
+  buildSite({ outDir: outArg, origin: originArg, catalogPath: catalogArg })
     .then((res) => {
       console.log(`[agy-market] Built web storefront: ${res.pageCount} pages, ${res.pluginCount} plugins -> ${res.outDir}`);
     })

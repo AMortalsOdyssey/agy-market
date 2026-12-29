@@ -903,11 +903,19 @@ export function createMarketMcpServer(service: MarketService): Server {
             const op = a.catalog_op ?? 'list';
             if (op === 'list') {
               const cat = await service.loadCatalog({ skipNetwork: true });
-              return okModelJson({ sources: cat.sources, userCatalogs: service.store.getState().userCatalogs });
+              return okModelJson({
+                sources: cat.sources,
+                userCatalogs: service.store.getState().userCatalogs,
+                ...(cat.generatedAt ? { catalogGeneratedAt: cat.generatedAt } : {}),
+              });
             }
             if (op === 'refresh') {
               const cat = await service.loadCatalog({ forceRefresh: true, skipNetwork: false });
-              return okModelJson({ sources: cat.sources, totalPlugins: cat.plugins.length });
+              return okModelJson({
+                sources: cat.sources,
+                totalPlugins: cat.plugins.length,
+                ...(cat.generatedAt ? { catalogGeneratedAt: cat.generatedAt } : {}),
+              });
             }
             if (op === 'add') {
               const res = service.addUserCatalog(

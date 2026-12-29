@@ -82,6 +82,8 @@ export interface AppServerState {
   installed: InstalledPlugin[];
   catalog: CatalogPlugin[];
   catalogTotal?: number;
+  catalogGeneratedAt?: string;
+  catalogSyncedLive?: boolean;
   categories: Record<string, LocalizedText>;
   sources: SourceStatus[];
   favorites: string[];

@@ -1,19 +1,21 @@
-name: Daily GitHub Plugin Sync & Web Deploy
+name: Deploy Web Storefront (from agy-market-catalog)
 
 on:
-  # Daily automated discovery & refresh of Antigravity plugins on GitHub (03:15 UTC / 11:15 CST)
+  # Runs daily 30 minutes after Yawanaika/agy-market-catalog sync (03:45 UTC / 11:45 CST)
+  # to keep the bilingual Web Storefront and legacy /plugins.json URL fresh without committing
+  # daily 2MB JSON diffs back into agy-market's main branch.
   schedule:
-    - cron: '15 3 * * *'
+    - cron: '45 3 * * *'
   workflow_dispatch:
     inputs:
-      commit_snapshot:
-        description: Commit updated data/catalog-snapshot.json back to main when entries change
+      catalog_url:
+        description: Optional custom catalog JSON URL (defaults to Yawanaika/agy-market-catalog)
+        type: string
+        default: ''
+      fallback_sync:
+        description: Fall back to local GitHub sync if remote catalog repo is unavailable
         type: boolean
         default: true
-      max_repos:
-        description: Maximum candidate repositories to inspect
-        type: number
-        default: 999999
   push:
     branches: [main]
     paths:
@@ -28,11 +30,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sync-and-build:
+  build-storefront:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,40 +51,25 @@ jobs:
       - name: Build server catalog module
         run: npm run build:server
 
-      - name: Sync Antigravity plugins from GitHub
+      - name: Fetch latest daily catalog from Yawanaika/agy-market-catalog
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CUSTOM_CATALOG_URL: ${{ inputs.catalog_url || '' }}
+          FALLBACK_SYNC: ${{ inputs.fallback_sync == '' && 'true' || inputs.fallback_sync }}
         run: |
-          node scripts/sync-github-plugins.mjs \
-            --out data/catalog-snapshot.json \
-            --max-repos ${{ inputs.max_repos || 1500 }}
-
-      - name: Validate synced catalog snapshot
-        run: node scripts/validate-catalog.mjs --file data/catalog-snapshot.json
-
-      - name: Commit snapshot if plugin catalog changed
-        if: ${{ github.event_name != 'pull_request' && (inputs.commit_snapshot == '' || inputs.commit_snapshot == true) }}
-        run: |
-          CHANGED=$(node -e '
-            const fs = require("node:fs");
-            const { execSync } = require("node:child_process");
-            let prev = null;
-            try {
-              prev = JSON.parse(execSync("git show HEAD:data/catalog-snapshot.json", { encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] }));
-            } catch {}
-            const next = JSON.parse(fs.readFileSync("data/catalog-snapshot.json", "utf8"));
-            const norm = (d) => d ? JSON.stringify({ categories: d.categories, plugins: d.plugins }) : "";
-            process.stdout.write(norm(prev) === norm(next) ? "false" : "true");
-          ')
-          echo "Catalog data changed: $CHANGED"
-          if [ "$CHANGED" = "true" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add data/catalog-snapshot.json
-            COUNT=$(node -e 'console.log(JSON.parse(require("node:fs").readFileSync("data/catalog-snapshot.json","utf8")).count)')
-            git commit -m "chore(catalog): daily GitHub plugin sync (${COUNT} plugins) [skip ci]"
-            git push
+          if [ -n "$CUSTOM_CATALOG_URL" ]; then
+            node scripts/fetch-catalog.mjs --url "$CUSTOM_CATALOG_URL" --out data/catalog-snapshot.json
+          elif ! node scripts/fetch-catalog.mjs --out data/catalog-snapshot.json; then
+            if [ "$FALLBACK_SYNC" = "true" ]; then
+              echo "::warning::Remote agy-market-catalog fetch failed; falling back to local sync script."
+              node scripts/sync-github-plugins.mjs --out data/catalog-snapshot.json --max-repos 1500
+            else
+              exit 1
+            fi
           fi
+
+      - name: Validate fetched catalog snapshot
+        run: node scripts/validate-catalog.mjs --file data/catalog-snapshot.json
 
       - name: Build bilingual Web Storefront
         env:
@@ -91,7 +78,7 @@ jobs:
           AGY_GISCUS_REPO_ID: ${{ vars.AGY_GISCUS_REPO_ID || '' }}
           AGY_GISCUS_CATEGORY: ${{ vars.AGY_GISCUS_CATEGORY || 'Plugin Discussions' }}
           AGY_GISCUS_CATEGORY_ID: ${{ vars.AGY_GISCUS_CATEGORY_ID || '' }}
-        run: node scripts/build-site.mjs
+        run: node scripts/build-site.mjs --catalog data/catalog-snapshot.json
 
       - name: Validate published plugins.json
         run: node scripts/validate-catalog.mjs --file docs/plugins.json
@@ -102,7 +89,7 @@ jobs:
           path: docs
 
   deploy-pages:
-    needs: sync-and-build
+    needs: build-storefront
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

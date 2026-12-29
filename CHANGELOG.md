@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.2.2] - 2026-12-29
+
+### Catalog Architecture & Live Sync / 独立目录仓库与实时同步
+- **catalog**: decouple daily synced plugin listings into the standalone [`Yawanaika/agy-market-catalog`](https://github.com/Yawanaika/agy-market-catalog) repository with multi-mirror failover (GitHub Raw, GitHub Pages, jsDelivr CDN, and legacy storefront Pages) and automatic stale-mirror (>36h) skipping.
+- **cache,ui**: eliminate stale bundled snapshot pollution when live remote catalog succeeds; persist successful remote syncs to `<dataDir>/catalog-cache.json` (automatically preferring whichever of cached vs. bundled snapshot is newer on offline startup); trigger automatic background live catalog sync when opening the console via `open_market_console`; display `generatedAt` timestamps in Settings.
+- **ci**: update `sync-and-deploy.yml`, `catalog-health.yml`, and `release.yml` to consume `Yawanaika/agy-market-catalog` via `scripts/fetch-catalog.mjs` without committing daily 2 MB JSON diffs to `main`, while keeping `https://yawanaika.github.io/agy-market/plugins.json` continuously updated for legacy `<= v1.2.1` installs.
+
+### Bug Fixes (Windows Update & Mirror Resilience) / 问题修复（#1）
+- **installer,windows**: add async retry/backoff on whole-directory `renameSync` (`EBUSY`/`EPERM`/`EACCES`) and automatic fallback to SHA-256 verified in-place per-file sync (`src/plugins/swap.ts`) with external backups, unchanged-file skipping, and full automatic rollback on mid-sync errors (fixes #1).
+- **installer,preserve**: preserve user/local files across both whole-directory swaps and in-place updates — built-in user conventions (`memory/MEMORY*.md`, `*.local.*`, `.env`, `user-data/**`, `local-data/**`), plugin-declared `preserve`/`userFiles`, user `.agymarketpreserve` overrides, and post-install non-package files detected via installed file manifests (`<dataDir>/manifests/<dir>.json`) (fixes #1).
+- **npm,mirror**: automatically fall back from regional mirror (`registry.npmmirror.com`) to `https://registry.npmjs.org` on `ETARGET`/HTTP 404 across tarball resolution, download, runtime dependency install, `checkPluginUpdates`, and `checkSelfUpdate` while respecting custom `settings.npmRegistry`; prefer Node's bundled `npm-cli.js` (`shell: false`) and strip `devDependencies` (with lockfile stashing & full restoration) during runtime `npm install` to prevent `@npmcli/arborist` `edgesOut` crashes (fixes #1).
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.2.1...v1.2.2
+
 ## [v1.2.1] - 2026-12-28
 
 ### Security / 安全加固

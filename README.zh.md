@@ -35,7 +35,7 @@
 
 ## 核心功能
 
-- **多源目录发现与 GitHub 每日同步**：融合内置精选目录、每日自动同步的 GitHub 社区目录（`data/catalog-snapshot.json` / `plugins.json`）、npm 社区实时发现（`keywords: agy-plugin` / `antigravity-plugin`），以及自定义远程 HTTPS JSON / 本地 JSON 目录源。
+- **多源目录发现与独立每日清单仓库**：融合内置精选目录、独立每日同步目录仓库 [`Yawanaika/agy-market-catalog`](https://github.com/Yawanaika/agy-market-catalog)（支持本地 `catalog-cache.json` 持久化、jsDelivr/Pages/raw 多源容灾及打开控制台自动后台刷新）、npm 社区实时发现（`keywords: agy-plugin` / `antigravity-plugin`），以及自定义远程 HTTPS JSON / 本地 JSON 目录源。
 - **中英智能找插件与猜你喜欢**：支持自然语言口语去噪、中文二元切词与同义词扩展（`find_plugin`），并基于已装和收藏的插件智能推荐互补插件。
 - **插件详情预览与更新日志**：支持截图轮播与 Lightbox 大图、安全清洗后的 README 预览、内嵌 Release Notes 与最近 Commits 弹窗、后台周期自动检查更新（`0|6|12|72|168` 小时），以及基于 GitHub Discussions（giscus）的统一评论区。
 - **装前静态能力披露与运行环境兼容性检测**：

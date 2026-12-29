@@ -154,6 +154,8 @@ export interface MarketSnapshot {
   catalog: CatalogPlugin[];
   categories: Record<string, LocalizedText>;
   sources: SourceStatus[];
+  catalogGeneratedAt?: string;
+  catalogSyncedLive?: boolean;
   favorites: string[];
   groups: Record<string, string[]>;
   groupOrder: string[];
@@ -186,7 +188,9 @@ export class MarketService {
 
   constructor(opts?: { dataDir?: string; pluginsDir?: string }) {
     this.store = new MarketStore(opts);
-    this.catalog = new CatalogService();
+    this.catalog = new CatalogService({
+      cacheFilePath: path.join(this.store.dataDir, 'catalog-cache.json'),
+    });
     this.guard = new ConfirmationGuard();
   }
 
@@ -417,6 +421,8 @@ export class MarketService {
       catalog: cat.plugins,
       categories: cat.categories,
       sources: cat.sources,
+      ...(cat.generatedAt ? { catalogGeneratedAt: cat.generatedAt } : {}),
+      catalogSyncedLive: !cat.offlineOnly,
       favorites: state.favorites,
       groups: state.groups,
       groupOrder: state.groupOrder,

@@ -137,6 +137,8 @@ export interface SourceStatus {
     detail: string;
   };
   checkedAt?: string;
+  generatedAt?: string;
+  fallback?: boolean;
 }
 
 export interface RegionProbeResult {
