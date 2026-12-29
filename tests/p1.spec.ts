@@ -140,6 +140,154 @@ describe('P1-2: Inline Changelog & Auto-Update Scheduler', () => {
     expect(commitRes.commits[0]?.message).toBe('fix: handle timeout');
   });
 
+  it('uses fresh version-aligned updates snapshot, bypasses stale snapshots, and falls back offline/on network error', async () => {
+    const tmp = makeTempDir();
+    const recentIso = new Date(Date.now() - 30 * 60_000).toISOString();
+    const staleIso = new Date(Date.now() - 48 * 60 * 60_000).toISOString();
+
+    const freshSnapPath = path.join(tmp, 'updates-fresh.json');
+    fs.writeFileSync(
+      freshSnapPath,
+      JSON.stringify({
+        generatedAt: recentIso,
+        updates: {
+          'Yawanaika/agy-dbtool': {
+            release: {
+              tag: 'v1.2.1',
+              name: 'agy-dbtool v1.2.1',
+              publishedAt: recentIso,
+              url: 'https://github.com/Yawanaika/agy-dbtool/releases/tag/v1.2.1',
+              body: '### Fixed\n- Fresh snapshot body',
+            },
+          },
+          'Yawanaika/agy-sshtool': {
+            release: {
+              tag: 'v1.0.3',
+              name: 'agy-sshtool v1.0.3',
+              publishedAt: staleIso,
+              url: 'https://github.com/Yawanaika/agy-sshtool/releases/tag/v1.0.3',
+              body: 'Old snapshot body',
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+
+    let fetchCalls = 0;
+    const liveFetch = (async (url: string | URL) => {
+      fetchCalls += 1;
+      const s = String(url);
+      if (s.includes('/releases')) {
+        return new Response(
+          JSON.stringify([
+            {
+              tag_name: 'v1.2.1',
+              name: 'Live v1.2.1',
+              body: '### Security\n- Live release notes',
+              published_at: recentIso,
+              html_url: 'https://github.com/Yawanaika/agy-sshtool/releases/tag/v1.2.1',
+            },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+
+    // 1. Fresh snapshot whose tag matches currentVersion/latestVersion -> zero network calls
+    const freshHit = await fetchPluginChangelog({
+      pluginName: 'agy-dbtool',
+      github: 'Yawanaika/agy-dbtool',
+      currentVersion: '1.2.1',
+      latestVersion: '1.2.1',
+      settings: defaultSettings(),
+      snapshotPath: freshSnapPath,
+      fetchImpl: liveFetch,
+    });
+    expect(freshHit.source).toBe('snapshot');
+    expect(freshHit.releases[0]?.tag).toBe('v1.2.1');
+    expect(freshHit.fetchedAt).toBe(recentIso);
+    expect(fetchCalls).toBe(0);
+
+    // 2. Snapshot with recent generatedAt but older tag (v1.0.3 < 1.2.1) -> bypasses snapshot to live GitHub Releases
+    const versionStaleRes = await fetchPluginChangelog({
+      pluginName: 'agy-sshtool',
+      github: 'Yawanaika/agy-sshtool',
+      currentVersion: '1.2.1',
+      latestVersion: '1.2.1',
+      settings: defaultSettings(),
+      snapshotPath: freshSnapPath,
+      fetchImpl: liveFetch,
+    });
+    expect(versionStaleRes.source).toBe('github-release');
+    expect(versionStaleRes.releases[0]?.tag).toBe('v1.2.1');
+    expect(versionStaleRes.releases[0]?.body).toContain('Live release notes');
+    expect(fetchCalls).toBe(1);
+
+    // 3. Snapshot whose generatedAt is older than 36h even when tag matches -> bypasses snapshot to live API
+    const oldSnapPath = path.join(tmp, 'updates-old.json');
+    fs.writeFileSync(
+      oldSnapPath,
+      JSON.stringify({
+        generatedAt: staleIso,
+        updates: {
+          'Yawanaika/agy-sshtool': {
+            release: {
+              tag: 'v1.2.1',
+              name: 'Cached old v1.2.1',
+              publishedAt: staleIso,
+              url: 'https://github.com/Yawanaika/agy-sshtool/releases/tag/v1.2.1',
+              body: 'Stale age body',
+            },
+          },
+        },
+      }),
+      'utf8',
+    );
+    clearChangelogCache();
+    const ageStaleRes = await fetchPluginChangelog({
+      pluginName: 'agy-sshtool',
+      github: 'Yawanaika/agy-sshtool',
+      currentVersion: '1.2.1',
+      settings: defaultSettings(),
+      snapshotPath: oldSnapPath,
+      fetchImpl: liveFetch,
+    });
+    expect(ageStaleRes.source).toBe('github-release');
+    expect(ageStaleRes.releases[0]?.body).toContain('Live release notes');
+    expect(fetchCalls).toBe(2);
+
+    // 4. skipNetwork: true still returns stale snapshot without hitting network
+    clearChangelogCache();
+    const offlineRes = await fetchPluginChangelog({
+      pluginName: 'agy-sshtool',
+      github: 'Yawanaika/agy-sshtool',
+      currentVersion: '1.2.1',
+      settings: defaultSettings(),
+      snapshotPath: oldSnapPath,
+      skipNetwork: true,
+      fetchImpl: liveFetch,
+    });
+    expect(offlineRes.source).toBe('snapshot');
+    expect(offlineRes.releases[0]?.body).toContain('Stale age body');
+    expect(fetchCalls).toBe(2);
+
+    // 5. When live GitHub requests fail (e.g. rate limit / offline), falls back to stale snapshot instead of 'none'
+    clearChangelogCache();
+    const failingFetch = (async () => new Response('rate limited', { status: 403 })) as typeof fetch;
+    const fallbackRes = await fetchPluginChangelog({
+      pluginName: 'agy-sshtool',
+      github: 'Yawanaika/agy-sshtool',
+      currentVersion: '1.2.1',
+      settings: defaultSettings(),
+      snapshotPath: freshSnapPath,
+      fetchImpl: failingFetch,
+    });
+    expect(fallbackRes.source).toBe('snapshot');
+    expect(fallbackRes.releases[0]?.tag).toBe('v1.0.3');
+  });
+
   it('reconfigures and stops background auto-update scheduler cleanly without throwing', () => {
     const tmp = makeTempDir();
     const svc = new MarketService({

@@ -16,8 +16,11 @@ const __dirname = path.dirname(__filename);
 const PKG_ROOT = path.resolve(__dirname, '..', '..');
 
 const CACHE_TTL_MS = 30 * 60_000;
+const FALLBACK_CACHE_TTL_MS = 5 * 60_000;
+const SNAPSHOT_MAX_AGE_MS = 36 * 60 * 60_000;
 const MAX_BODY_CHARS = 8_000;
 const MAX_CHANGELOG_CACHE_ENTRIES = 128;
+const SEMVER_LIKE_RE = /^v?\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
 
 const changelogCache = new Map<string, { expiresAt: number; data: PluginChangelogResult }>();
 
@@ -44,6 +47,7 @@ function setChangelogCached(key: string, entry: { expiresAt: number; data: Plugi
 }
 
 interface UpdatesSnapshotFile {
+  generatedAt?: string;
   updates?: Record<
     string,
     {
@@ -54,10 +58,17 @@ interface UpdatesSnapshotFile {
   >;
 }
 
+interface LoadedUpdatesSnapshotEntry {
+  release?: ChangelogRelease | null;
+  commits?: ChangelogCommit[];
+  fetchedAt?: string;
+  snapshotGeneratedAt?: string;
+}
+
 function loadLocalUpdatesSnapshot(
   keyCandidates: string[],
   snapshotPath = path.join(PKG_ROOT, 'data', 'updates-snapshot.json'),
-): { release?: ChangelogRelease | null; commits?: ChangelogCommit[]; fetchedAt?: string } | null {
+): LoadedUpdatesSnapshotEntry | null {
   if (!fs.existsSync(snapshotPath)) return null;
   try {
     const doc = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as UpdatesSnapshotFile;
@@ -65,12 +76,44 @@ function loadLocalUpdatesSnapshot(
     for (const k of keyCandidates) {
       if (!k) continue;
       const found = doc.updates[k] ?? doc.updates[k.toLowerCase()];
-      if (found) return found;
+      if (found) {
+        return {
+          ...found,
+          snapshotGeneratedAt: typeof doc.generatedAt === 'string' ? doc.generatedAt : undefined,
+        };
+      }
     }
   } catch {
     // ignore malformed snapshot
   }
   return null;
+}
+
+function isSnapshotReleaseFresh(
+  snapEntry: LoadedUpdatesSnapshotEntry,
+  opts: { currentVersion?: string | null; latestVersion?: string | null; now: number; maxAgeMs: number },
+): boolean {
+  const release = snapEntry.release;
+  if (!release) return false;
+
+  const snapTag = release.tag?.trim();
+  if (!snapTag) return false;
+
+  if (SEMVER_LIKE_RE.test(snapTag)) {
+    for (const knownVer of [opts.latestVersion, opts.currentVersion]) {
+      const cleaned = knownVer?.trim();
+      if (cleaned && SEMVER_LIKE_RE.test(cleaned) && compareSemver(cleaned, snapTag) > 0) {
+        return false;
+      }
+    }
+  }
+
+  const stamp = snapEntry.fetchedAt ?? snapEntry.snapshotGeneratedAt;
+  const stampMs = stamp ? Date.parse(stamp) : NaN;
+  if (!Number.isFinite(stampMs)) return false;
+  if (opts.now - stampMs > opts.maxAgeMs) return false;
+
+  return true;
 }
 
 export function clearChangelogCache(): void {
@@ -85,6 +128,7 @@ export async function fetchPluginChangelog(opts: {
   latestVersion?: string | null;
   settings: MarketSettings;
   snapshotPath?: string;
+  snapshotMaxAgeMs?: number;
   skipNetwork?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<PluginChangelogResult> {
@@ -103,11 +147,17 @@ export async function fetchPluginChangelog(opts: {
       ? `https://www.npmjs.com/package/${opts.npm}?activeTab=versions`
       : undefined;
 
-  // 1. Check daily synced updates-snapshot.json (zero API quota cost)
+  const snapshotMaxAgeMs =
+    typeof opts.snapshotMaxAgeMs === 'number' && Number.isFinite(opts.snapshotMaxAgeMs) && opts.snapshotMaxAgeMs >= 0
+      ? opts.snapshotMaxAgeMs
+      : SNAPSHOT_MAX_AGE_MS;
+
+  // 1. Check daily synced updates-snapshot.json (zero API quota cost when fresh & version-aligned)
   const snapEntry = loadLocalUpdatesSnapshot(
     [validGithub ?? '', opts.pluginName, opts.npm ?? ''],
     opts.snapshotPath,
   );
+  let snapshotFallback: PluginChangelogResult | null = null;
   if (snapEntry && (snapEntry.release || (snapEntry.commits && snapEntry.commits.length > 0))) {
     const releases = snapEntry.release ? [snapEntry.release] : [];
     const commits = Array.isArray(snapEntry.commits) ? snapEntry.commits : [];
@@ -116,9 +166,18 @@ export async function fetchPluginChangelog(opts: {
       releases,
       commits,
       url: snapEntry.release?.url ?? fallbackUrl,
-      fetchedAt: snapEntry.fetchedAt ?? new Date().toISOString(),
+      fetchedAt: snapEntry.fetchedAt ?? snapEntry.snapshotGeneratedAt ?? new Date().toISOString(),
     };
-    if (opts.skipNetwork || releases.length > 0) {
+    snapshotFallback = result;
+    if (
+      opts.skipNetwork ||
+      isSnapshotReleaseFresh(snapEntry, {
+        currentVersion: opts.currentVersion,
+        latestVersion: opts.latestVersion,
+        now,
+        maxAgeMs: snapshotMaxAgeMs,
+      })
+    ) {
       setChangelogCached(cacheKey, { expiresAt: now + CACHE_TTL_MS, data: result });
       return result;
     }
@@ -278,6 +337,11 @@ export async function fetchPluginChangelog(opts: {
     }
   }
 
+  if (snapshotFallback) {
+    setChangelogCached(cacheKey, { expiresAt: now + FALLBACK_CACHE_TTL_MS, data: snapshotFallback });
+    return snapshotFallback;
+  }
+
   const none: PluginChangelogResult = {
     source: 'none',
     releases: [],
@@ -285,6 +349,6 @@ export async function fetchPluginChangelog(opts: {
     url: fallbackUrl,
     fetchedAt: new Date().toISOString(),
   };
-  setChangelogCached(cacheKey, { expiresAt: now + 5 * 60_000, data: none });
+  setChangelogCached(cacheKey, { expiresAt: now + FALLBACK_CACHE_TTL_MS, data: none });
   return none;
 }
