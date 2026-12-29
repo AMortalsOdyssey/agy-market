@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.2.3] - 2026-12-29
+
+### Bug Fixes & Shared Core / 问题修复与底座升级
+- **changelog**: validate `updates-snapshot.json` freshness against both `currentVersion`/`latestVersion` and snapshot age (`generatedAt`, 36h TTL) before short-circuiting so stale bundled snapshots automatically refresh from live GitHub Releases while preserving offline (`skipNetwork`) and network-failure fallback.
+- **kit,catalog**: upgrade `agy-plugin-kit` to `^1.2.3` and sync built-in catalog versions (`agy-dbtool` `1.2.2`, `agy-sshtool` `1.2.2`, `agy-market` `1.2.3`).
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.2.2...v1.2.3
+
 ## [v1.2.2] - 2026-12-29
 
 ### Catalog Architecture & Live Sync / 独立目录仓库与实时同步
