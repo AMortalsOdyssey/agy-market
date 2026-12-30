@@ -215,7 +215,7 @@ export const BUILTIN_CATALOG: CatalogPlugin[] = [
     },
     npm: 'agy-market',
     github: 'Yawanaika/agy-market',
-    version: '1.2.4',
+    version: '1.2.5',
     stars: 15,
     downloads: 120,
     icon: 'https://raw.githubusercontent.com/Yawanaika/agy-market/main/assets/logo.svg',

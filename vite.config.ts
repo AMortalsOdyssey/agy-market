@@ -15,7 +15,7 @@ export default defineConfig({
     dedupe: ['react', 'react-dom', '@modelcontextprotocol/ext-apps', '@modelcontextprotocol/sdk', 'zod'],
   },
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version ?? '1.2.4'),
+    __APP_VERSION__: JSON.stringify(pkg.version ?? '1.2.5'),
   },
   build: {
     outDir: path.resolve(__dirname, 'dist/app'),

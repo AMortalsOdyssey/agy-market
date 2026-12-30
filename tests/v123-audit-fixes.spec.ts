@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -254,15 +255,35 @@ describe('P0: Static Capability Scanner & Installer Security', () => {
 
     let sawNpmrc = true;
     let isolatedUserConfig: string | undefined;
+    let isolatedGlobalConfig: string | undefined;
     const outcome = await installPlugin(store, {
       sourceKind: 'local',
       spec: srcDir,
-      runNpmCmd: async (_cmd, _args, cwd, _timeout, opts) => {
+      runNpmCmd: async (cmd, args, cwd, _timeout, opts) => {
         sawNpmrc = fs.existsSync(path.join(cwd, '.npmrc'));
         isolatedUserConfig = opts?.env?.['NPM_CONFIG_USERCONFIG'];
-        expect(opts?.env?.['npm_config_userconfig']).toBe(isolatedUserConfig);
+        isolatedGlobalConfig = opts?.env?.['NPM_CONFIG_GLOBALCONFIG'];
         expect(isolatedUserConfig).toBeTruthy();
+        expect(isolatedGlobalConfig).toBeTruthy();
+        expect(isolatedUserConfig).not.toBe(isolatedGlobalConfig);
         expect(fs.readFileSync(isolatedUserConfig!, 'utf8')).toBe('');
+        expect(fs.readFileSync(isolatedGlobalConfig!, 'utf8')).toBe('');
+
+        // Invoke real npm config resolution with the isolated env to prove @npmcli/config
+        // does not crash with "double-loading config ... as 'global', previously loaded as 'user'".
+        const installIdx = args.indexOf('install');
+        const prefixArgs = installIdx > 0 ? args.slice(0, installIdx) : [];
+        const probe = spawnSync(cmd, [...prefixArgs, 'config', 'list', '--json'], {
+          cwd,
+          env: opts?.env,
+          shell: opts?.shell ?? false,
+          encoding: 'utf8',
+          timeout: 15_000,
+        });
+        expect(probe.status, probe.stderr || probe.stdout).toBe(0);
+        const cfg = JSON.parse(probe.stdout) as { userconfig?: string; globalconfig?: string };
+        expect(path.resolve(cfg.userconfig ?? '')).toBe(path.resolve(isolatedUserConfig!));
+        expect(path.resolve(cfg.globalconfig ?? '')).toBe(path.resolve(isolatedGlobalConfig!));
         return { ok: true, code: 0, stdout: 'ok', stderr: '' };
       },
     });

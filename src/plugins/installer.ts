@@ -529,7 +529,7 @@ function removeBundledNpmrcFiles(rootDir: string): number {
   return removed;
 }
 
-function buildIsolatedNpmEnv(emptyNpmrcPath: string): NodeJS.ProcessEnv {
+function buildIsolatedNpmEnv(emptyUserNpmrcPath: string, emptyGlobalNpmrcPath: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   const blockedLower = new Set([
     'npm_config_userconfig',
@@ -542,10 +542,10 @@ function buildIsolatedNpmEnv(emptyNpmrcPath: string): NodeJS.ProcessEnv {
     if (blockedLower.has(k.toLowerCase())) continue;
     env[k] = v;
   }
-  env['NPM_CONFIG_USERCONFIG'] = emptyNpmrcPath;
-  env['npm_config_userconfig'] = emptyNpmrcPath;
-  env['NPM_CONFIG_GLOBALCONFIG'] = emptyNpmrcPath;
-  env['npm_config_globalconfig'] = emptyNpmrcPath;
+  // Use two distinct empty files: @npmcli/config throws "double-loading config ... as 'global',
+  // previously loaded as 'user'" if userconfig and globalconfig resolve to the same path.
+  env['NPM_CONFIG_USERCONFIG'] = emptyUserNpmrcPath;
+  env['NPM_CONFIG_GLOBALCONFIG'] = emptyGlobalNpmrcPath;
   return env;
 }
 
@@ -1102,9 +1102,11 @@ export async function installPlugin(
       const stashedLocks: Array<{ orig: string; stash: string }> = [];
 
       fs.mkdirSync(stagingRoot, { recursive: true });
-      const emptyNpmrcPath = path.join(stagingRoot, '.empty-npmrc');
-      fs.writeFileSync(emptyNpmrcPath, '', { mode: 0o600 });
-      const npmEnv = buildIsolatedNpmEnv(emptyNpmrcPath);
+      const emptyUserNpmrcPath = path.join(stagingRoot, '.empty-user-npmrc');
+      const emptyGlobalNpmrcPath = path.join(stagingRoot, '.empty-global-npmrc');
+      fs.writeFileSync(emptyUserNpmrcPath, '', { mode: 0o600 });
+      fs.writeFileSync(emptyGlobalNpmrcPath, '', { mode: 0o600 });
+      const npmEnv = buildIsolatedNpmEnv(emptyUserNpmrcPath, emptyGlobalNpmrcPath);
 
       // Remove any bundled .npmrc files inside preparedDir before invoking npm
       removeBundledNpmrcFiles(preparedDir);

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.2.5] - 2026-12-30
+
+### Bug Fixes / 问题修复
+- **installer**: use two distinct empty npmrc files (`.empty-user-npmrc` and `.empty-global-npmrc`) for `NPM_CONFIG_USERCONFIG` and `NPM_CONFIG_GLOBALCONFIG` during isolated runtime `npm install`, preventing `@npmcli/config` from crashing with `double-loading config ... as "global", previously loaded as "user"`.
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.2.4...v1.2.5
+
 ## [v1.2.4] - 2026-12-30
 
 ### Security / 安全加固
