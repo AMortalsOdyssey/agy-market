@@ -1,6 +1,4 @@
-import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { sha256Hex } from 'agy-plugin-kit/guard';
 import {
   applyRestoreState,
@@ -11,6 +9,7 @@ import {
   pushBackupGist,
   pushBackupWebDav,
   validateBackupDocument,
+  webdavSecretsToRedact,
 } from './backup/index.js';
 import {
   createSnapshot as createLocalSnapshot,
@@ -32,6 +31,7 @@ import { getGiscusConfig } from './comments/config.js';
 import { cleanOrphanStagingDirs, runDiagnostics } from './diagnostics/index.js';
 import { ConfirmationGuard } from './guard/confirm.js';
 import { fetchPluginChangelog } from './net/changelog.js';
+import { isValidGithubSlug, PACKAGE_VERSION } from './net/http.js';
 import { fetchPluginReadme } from './net/readme.js';
 import { probeDownloadRegion } from './net/region-probe.js';
 import {
@@ -41,12 +41,12 @@ import {
 import {
   checkPluginUpdates,
   installPlugin,
+  isSelfPluginName,
   resolveCatalogInstallCoords,
   uninstallPlugin,
   type InstallOutcome,
 } from './plugins/installer.js';
 import { scanInstalledPlugins } from './plugins/inventory.js';
-import { isValidGithubSlug } from './net/http.js';
 import {
   deleteUserPreset,
   importPresetDocument,
@@ -64,7 +64,6 @@ import {
 } from './store/index.js';
 import type {
   BackupRestorePreview,
-  CapabilityKind,
   CapabilityScanResult,
   CatalogPlugin,
   ConfirmationChallenge,
@@ -91,18 +90,6 @@ import type {
   WebdavSecretStatus,
 } from './types.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-function readPackageVersion(): string {
-  try {
-    const pkgPath = path.resolve(__dirname, '../package.json');
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return pkg.version ?? '1.0.0';
-  } catch {
-    return '1.0.0';
-  }
-}
-
 function canonicalizeJson(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
@@ -118,14 +105,15 @@ function canonicalizeJson(value: unknown): string {
     .join(',')}}`;
 }
 
-export const MARKET_VERSION = readPackageVersion();
+export const MARKET_VERSION = PACKAGE_VERSION;
 
-const HIGH_RISK_SCAN_CAPS = new Set<CapabilityKind>(['shell', 'credentials', 'dynamic-code', 'hooks']);
-
+/**
+ * Fail closed whenever static scanning was truncated (files skipped past MAX_SCAN_FILES or
+ * >4 MiB file had unscanned gaps), regardless of whether high-risk capabilities were seen
+ * in the scanned portion.
+ */
 function isTruncatedHighRiskScan(scan: CapabilityScanResult): boolean {
-  return Boolean(
-    scan.truncated && (scan.redLines.length > 0 || scan.capabilities.some((c) => HIGH_RISK_SCAN_CAPS.has(c))),
-  );
+  return Boolean(scan.truncated);
 }
 
 interface RedLineChallengeMeta extends Record<string, unknown> {
@@ -200,7 +188,8 @@ export class MarketService {
    */
   reconfigureAutoUpdateScheduler(opts?: { initialDelayMs?: number }): void {
     this.stopAutoUpdateScheduler();
-    const hours = this.store.getState().settings.autoCheckIntervalHours;
+    const state = this.store.getStateReadonly();
+    const hours = state.settings.autoCheckIntervalHours;
     if (!hours || hours <= 0) return;
 
     const intervalMs = hours * 3_600_000;
@@ -212,9 +201,7 @@ export class MarketService {
       });
     };
 
-    const lastCheckMs = this.store.getState().lastUpdateCheck
-      ? Date.parse(this.store.getState().lastUpdateCheck!)
-      : 0;
+    const lastCheckMs = state.lastUpdateCheck ? Date.parse(state.lastUpdateCheck) : 0;
     const elapsedSinceLast = Number.isFinite(lastCheckMs) && lastCheckMs > 0 ? Date.now() - lastCheckMs : intervalMs;
     const firstWait = elapsedSinceLast >= intervalMs ? initialDelayMs : Math.max(initialDelayMs, intervalMs - elapsedSinceLast);
 
@@ -244,10 +231,10 @@ export class MarketService {
    */
   reconfigureWebdavAutoBackupScheduler(opts?: { initialDelayMs?: number }): void {
     this.stopWebdavAutoBackupScheduler();
-    const state = this.store.getState();
+    const state = this.store.getStateReadonly();
     const hours = state.settings.webdavAutoBackupIntervalHours ?? 0;
     if (!hours || hours <= 0) return;
-    if (!readWebdavSecret(this.store.dataDir)) return;
+    if (!readWebdavSecretMeta(this.store.dataDir).remembered) return;
 
     const intervalMs = hours * 3_600_000;
     const initialDelayMs = opts?.initialDelayMs ?? 60_000;
@@ -255,6 +242,7 @@ export class MarketService {
     const runBackupSafely = () => {
       const secret = readWebdavSecret(this.store.dataDir);
       if (!secret) return;
+      const secrets = webdavSecretsToRedact({ password: secret.password, headers: secret.headers });
       this.webdavPush({
         url: secret.url,
         username: secret.username,
@@ -265,8 +253,8 @@ export class MarketService {
           this.store.setLastWebdavBackup({ ok: true });
         })
         .catch((err) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          this.store.setLastWebdavBackup({ ok: false, error: msg });
+          const msg = redactText(err instanceof Error ? err.message : String(err), secrets);
+          this.store.setLastWebdavBackup({ ok: false, error: msg }, secrets);
         });
     };
 
@@ -298,8 +286,9 @@ export class MarketService {
    * Run first-past-the-post region probe once if the user has never explicitly chosen a region.
    */
   ensureAutoRegionProbed(opts?: { fetchImpl?: typeof fetch; timeoutMs?: number }): Promise<RegionProbeResult | null> {
-    if (this.store.getState().settings.regionDecided) {
-      return Promise.resolve(this.store.getState().lastRegionProbe ?? null);
+    const st = this.store.getStateReadonly();
+    if (st.settings.regionDecided) {
+      return Promise.resolve(st.lastRegionProbe ?? null);
     }
     if (this.autoProbePromise) return this.autoProbePromise;
     this.autoProbePromise = this.probeRegion({ apply: true, fetchImpl: opts?.fetchImpl, timeoutMs: opts?.timeoutMs })
@@ -313,7 +302,7 @@ export class MarketService {
     timeoutMs?: number;
     fetchImpl?: typeof fetch;
   }): Promise<{ probe: RegionProbeResult; settings: MarketSettings }> {
-    const prevRegion = this.store.getState().settings.region;
+    const prevRegion = this.store.getStateReadonly().settings.region;
     const probe = await probeDownloadRegion({
       timeoutMs: opts?.timeoutMs,
       fetchImpl: opts?.fetchImpl,
@@ -336,7 +325,7 @@ export class MarketService {
     pluginIdOrName: string,
     opts?: { locale?: Locale; skipNetwork?: boolean; snapshotPath?: string },
   ): Promise<PluginReadmeResult> {
-    const state = this.store.getState();
+    const state = this.store.getStateReadonly();
     const cat = await this.loadCatalog({ skipNetwork: true });
     const needle = pluginIdOrName.trim().toLowerCase();
     const catalogMatch = cat.plugins.find(
@@ -362,7 +351,7 @@ export class MarketService {
     dirOrName: string,
     opts?: { skipNetwork?: boolean; snapshotPath?: string; fetchImpl?: typeof fetch },
   ): Promise<PluginChangelogResult> {
-    const state = this.store.getState();
+    const state = this.store.getStateReadonly();
     const cat = await this.loadCatalog({ skipNetwork: true });
     const installed = this.getInstalled(cat.plugins);
     const needle = dirOrName.trim().toLowerCase();
@@ -386,12 +375,12 @@ export class MarketService {
   }
 
   async loadCatalog(opts?: { forceRefresh?: boolean; skipNetwork?: boolean }): Promise<LoadedCatalog> {
-    const st = this.store.getState();
+    const st = this.store.getStateReadonly();
     return this.catalog.load(st.settings, st.userCatalogs, opts);
   }
 
   getInstalled(catalogPlugins: CatalogPlugin[] = []): InstalledPlugin[] {
-    const state = this.store.getState();
+    const state = this.store.getStateReadonly();
     const list = scanInstalledPlugins(this.store.pluginsDir, state, catalogPlugins);
     const updateMap = new Map(this.lastUpdates.map((u) => [u.dir, u]));
     for (const p of list) {
@@ -497,14 +486,14 @@ export class MarketService {
   async getRecommendations(limit = 6, skipNetwork = false): Promise<SearchMatchResult[]> {
     const cat = await this.loadCatalog({ skipNetwork });
     const installed = this.getInstalled(cat.plugins);
-    const state = this.store.getState();
+    const state = this.store.getStateReadonly();
     return recommendPlugins(cat.plugins, installed, state.favorites, limit);
   }
 
-  async checkUpdates(skipNetwork = false): Promise<UpdateCheckItem[]> {
+  async checkUpdates(skipNetwork = false, opts?: { fetchImpl?: typeof fetch }): Promise<UpdateCheckItem[]> {
     const cat = await this.loadCatalog({ skipNetwork });
     const installed = this.getInstalled(cat.plugins);
-    this.lastUpdates = await checkPluginUpdates(this.store, installed);
+    this.lastUpdates = await checkPluginUpdates(this.store, installed, { fetchImpl: opts?.fetchImpl });
     return this.lastUpdates;
   }
 
@@ -536,7 +525,7 @@ export class MarketService {
     input: { id?: string; url?: string; file?: string; label?: { zh: string; en: string } },
     opts?: { requireConfirm?: boolean; challengeId?: string },
   ): { ok: true; catalog: ReturnType<MarketStore['getState']>['userCatalogs'][number] } {
-    const existing = this.store.getState().userCatalogs;
+    const existing = this.store.getStateReadonly().userCatalogs;
     if (existing.length >= MAX_USER_CATALOGS) {
       throw new MarketActionError(
         'INVALID_ARGUMENT',
@@ -596,10 +585,12 @@ export class MarketService {
     allowLifecycleScripts?: boolean;
     requireConfirm?: boolean;
     confirmOnRedLines?: boolean;
+    /** Explicit red-lines already displayed to the user in UI before invoking install (never inferred from catalog JSON). */
+    acknowledgedRedLines?: string[];
     challengeId?: string;
     fetchImpl?: typeof fetch;
   }): Promise<InstallOutcome> {
-    if (params.targetDir?.trim().toLowerCase() === 'agy-market') {
+    if (isSelfPluginName(params.targetDir) || isSelfPluginName(params.spec)) {
       throw new MarketActionError(
         'FORBIDDEN_SELF_MODIFY',
         'Cannot install or overwrite agy-market from inside itself; use CLI `npx -y agy-market install`.',
@@ -616,17 +607,23 @@ export class MarketService {
       if (!catalogPlugin) {
         throw new MarketActionError('NOT_FOUND', `Plugin "${params.spec}" not found in any enabled catalog.`);
       }
-      if (catalogPlugin.name.toLowerCase() === 'agy-market' || catalogPlugin.id.toLowerCase() === 'agy-market') {
+      if (isSelfPluginName(catalogPlugin.name) || isSelfPluginName(catalogPlugin.id)) {
         throw new MarketActionError(
           'FORBIDDEN_SELF_MODIFY',
           'Cannot install or overwrite agy-market from inside itself; use CLI `npx -y agy-market install`.',
         );
       }
       resolvedCoords = resolveCatalogInstallCoords(catalogPlugin);
+      if (isSelfPluginName(resolvedCoords.spec)) {
+        throw new MarketActionError(
+          'FORBIDDEN_SELF_MODIFY',
+          'Cannot install or overwrite agy-market from inside itself; use CLI `npx -y agy-market install`.',
+        );
+      }
     }
 
     const effectiveAllowScripts =
-      params.allowLifecycleScripts ?? this.store.getState().settings.allowLifecycleScripts;
+      params.allowLifecycleScripts ?? this.store.getStateReadonly().settings.allowLifecycleScripts;
 
     const payloadKey = JSON.stringify({
       sourceKind: params.sourceKind,
@@ -639,7 +636,10 @@ export class MarketService {
     });
 
     const knownRedLines = [...(catalogPlugin?.capabilityRedLines ?? [])];
-    let acknowledgedRedLines = new Set<string>(knownRedLines);
+    // Never pre-suppress post-extraction red-line confirmation from catalog JSON when requireConfirm is false
+    let acknowledgedRedLines = new Set<string>(
+      params.requireConfirm ? [] : (params.acknowledgedRedLines ?? []),
+    );
     let acknowledgedTruncated = false;
     let expectedArchiveSha256: string | undefined;
 
@@ -691,7 +691,7 @@ export class MarketService {
         payloadKey,
       );
       if (consumed.ok) {
-        acknowledgedRedLines = new Set(consumed.meta?.acknowledgedRedLines ?? knownRedLines);
+        acknowledgedRedLines = new Set(consumed.meta?.acknowledgedRedLines ?? []);
         acknowledgedTruncated = consumed.meta?.acknowledgedTruncated === true;
         expectedArchiveSha256 = consumed.meta?.expectedArchiveSha256;
       }
@@ -731,7 +731,7 @@ export class MarketService {
               }
               if (unseenTruncatedHighRisk) {
                 risks.push(
-                  'Warning: large plugin bundle exceeded static scan size/file limits (partially sampled) and exhibits high-privilege capabilities.',
+                  'Warning: large plugin bundle exceeded static scan size/file limits (partially sampled — unscanned code may exist).',
                 );
               }
               if (scan.capabilities.length > 0) {
@@ -772,17 +772,26 @@ export class MarketService {
     opts?: {
       requireConfirm?: boolean;
       confirmOnRedLines?: boolean;
+      allowLifecycleScripts?: boolean;
+      pinnedSourceKind?: InstallSourceKind;
+      pinnedSpec?: string;
       challengeId?: string;
       fetchImpl?: typeof fetch;
     },
   ): Promise<InstallOutcome> {
+    if (isSelfPluginName(dir)) {
+      throw new MarketActionError(
+        'FORBIDDEN_SELF_MODIFY',
+        'Cannot update agy-market from inside itself; use `self_update` or CLI `npx -y agy-market install`.',
+      );
+    }
     const cat = await this.loadCatalog({ skipNetwork: false });
     const installed = this.getInstalled(cat.plugins);
     const target = installed.find((p) => p.dir === dir || p.name === dir);
     if (!target) {
       throw new MarketActionError('NOT_FOUND', `Installed plugin "${dir}" not found.`);
     }
-    if (target.isSelf || target.dir.toLowerCase() === 'agy-market') {
+    if (target.isSelf || isSelfPluginName(target.dir) || isSelfPluginName(target.name)) {
       throw new MarketActionError(
         'FORBIDDEN_SELF_MODIFY',
         'Cannot update agy-market from inside itself; use `self_update` or CLI `npx -y agy-market install`.',
@@ -805,7 +814,10 @@ export class MarketService {
 
     let sourceKind: InstallSourceKind;
     let spec: string | undefined;
-    if (target.npm) {
+    if (opts?.pinnedSourceKind && opts?.pinnedSpec) {
+      sourceKind = opts.pinnedSourceKind;
+      spec = opts.pinnedSpec;
+    } else if (target.npm) {
       sourceKind = 'npm';
       spec = target.npm;
     } else if (target.installSource === 'github' || (!target.installSource && target.github)) {
@@ -832,12 +844,15 @@ export class MarketService {
       throw new MarketActionError('NO_UPDATE_SOURCE', `Plugin "${target.dir}" has no npm or GitHub update source.`);
     }
 
+    const effectiveAllowScripts =
+      opts?.allowLifecycleScripts ?? this.store.getStateReadonly().settings.allowLifecycleScripts;
     const linkLocal = sourceKind === 'local' && target.isSymlink;
     const payloadKey = JSON.stringify({
       dir: target.dir,
       sourceKind,
       spec,
       linkLocal,
+      allowLifecycleScripts: Boolean(effectiveAllowScripts),
     });
 
     const baselineRedLines = [...target.capabilityRedLines];
@@ -858,7 +873,12 @@ export class MarketService {
           target.dir,
           payloadKey,
           `Update plugin "${target.name}" (${target.version ?? 'unknown'}) from ${sourceKind}:${spec}`,
-          ['Replaces the installed plugin bundle atomically (rolls back automatically on failure).'],
+          [
+            'Replaces the installed plugin bundle atomically (rolls back automatically on failure).',
+            effectiveAllowScripts
+              ? 'WARNING: npm lifecycle scripts are ENABLED for this update.'
+              : 'npm lifecycle scripts are disabled (--ignore-scripts).',
+          ],
           { acknowledgedRedLines: baselineRedLines },
         );
         throw new MarketActionError('NEEDS_CONFIRMATION', 'Confirmation required before updating plugin.', challenge);
@@ -887,6 +907,7 @@ export class MarketService {
       spec,
       targetDir: target.dir,
       linkLocal,
+      allowLifecycleScripts: effectiveAllowScripts,
       catalogPlugin,
       fetchImpl: opts?.fetchImpl,
       onBeforeSwap: shouldVerifyBeforeSwap
@@ -913,7 +934,7 @@ export class MarketService {
               }
               if (unseenTruncatedHighRisk) {
                 risks.push(
-                  'Warning: updated plugin bundle exceeded static scan size/file limits (partially sampled) and exhibits high-privilege capabilities.',
+                  'Warning: updated plugin bundle exceeded static scan size/file limits (partially sampled — unscanned code may exist).',
                 );
               }
               if (scan.capabilities.length > 0) {
@@ -954,6 +975,7 @@ export class MarketService {
   async updateAll(opts?: {
     requireConfirm?: boolean;
     challengeId?: string;
+    fetchImpl?: typeof fetch;
   }): Promise<{
     results: Array<{
       dir: string;
@@ -965,32 +987,47 @@ export class MarketService {
       challenge?: ConfirmationChallenge;
     }>;
   }> {
-    const updates = await this.checkUpdates(false);
+    const updates = await this.checkUpdates(false, { fetchImpl: opts?.fetchImpl });
     const pending = updates.filter(
-      (u) => u.updateAvailable && !u.dismissed && u.dir.toLowerCase() !== 'agy-market',
+      (u) => u.updateAvailable && !u.dismissed && !isSelfPluginName(u.dir) && !isSelfPluginName(u.name),
     );
     if (pending.length === 0) {
       return { results: [] };
     }
 
+    const effectiveAllowScripts = Boolean(this.store.getStateReadonly().settings.allowLifecycleScripts);
+    const pinnedTargets = pending.map((u) => {
+      let pinnedSpec = u.installSpec;
+      if (u.source === 'npm' && u.latestVersion) {
+        const cleanPkg = u.installSpec.trim();
+        const atIdx = cleanPkg.startsWith('@') ? cleanPkg.indexOf('@', 1) : cleanPkg.indexOf('@');
+        const pkgName = atIdx === -1 ? cleanPkg : cleanPkg.slice(0, atIdx);
+        pinnedSpec = `${pkgName}@${u.latestVersion}`;
+      }
+      return { item: u, pinnedSpec };
+    });
+
     if (opts?.requireConfirm) {
       const payloadKey = sha256Hex(
-        canonicalizeJson(
-          pending.map((u) => ({
+        canonicalizeJson({
+          allowLifecycleScripts: effectiveAllowScripts,
+          updates: pinnedTargets.map(({ item: u, pinnedSpec }) => ({
             dir: u.dir,
             latestVersion: u.latestVersion,
             source: u.source,
-            installSpec: u.installSpec,
+            pinnedSpec,
           })),
-        ),
+        }),
       );
       if (!this.guard.consume(opts.challengeId, 'update_all', 'all', payloadKey)) {
         const challenge = this.guard.issue(
           'update_all',
           'all',
           payloadKey,
-          `Update ${pending.length} installed plugin(s) to their latest versions`,
-          pending.map((u) => `${u.name} (${u.currentVersion} → ${u.latestVersion} via ${u.source}:${u.installSpec})`),
+          `Update ${pending.length} installed plugin(s) to their confirmed versions`,
+          pinnedTargets.map(
+            ({ item: u, pinnedSpec }) => `${u.name} (${u.currentVersion} → ${u.latestVersion} via ${u.source}:${pinnedSpec})`,
+          ),
         );
         throw new MarketActionError('NEEDS_CONFIRMATION', 'Confirmation required before updating all plugins.', challenge);
       }
@@ -1005,9 +1042,16 @@ export class MarketService {
       error?: string;
       challenge?: ConfirmationChallenge;
     }> = [];
-    for (const item of pending) {
+    for (const { item, pinnedSpec } of pinnedTargets) {
       try {
-        const out = await this.updatePlugin(item.dir, { requireConfirm: false, confirmOnRedLines: true });
+        const out = await this.updatePlugin(item.dir, {
+          requireConfirm: false,
+          confirmOnRedLines: true,
+          allowLifecycleScripts: effectiveAllowScripts,
+          pinnedSourceKind: item.source,
+          pinnedSpec,
+          fetchImpl: opts?.fetchImpl,
+        });
         results.push({ dir: item.dir, name: out.name, version: out.version, ok: true });
       } catch (e) {
         if (e instanceof MarketActionError) {
@@ -1036,6 +1080,12 @@ export class MarketService {
     dir: string,
     opts?: { requireConfirm?: boolean; challengeId?: string },
   ): Promise<{ dir: string; removedPath: string }> {
+    if (isSelfPluginName(dir)) {
+      throw new MarketActionError(
+        'FORBIDDEN_SELF_MODIFY',
+        'Refusing to uninstall agy-market from inside itself; use CLI `agy-market uninstall` or Antigravity Customizations.',
+      );
+    }
     if (opts?.requireConfirm) {
       if (!this.guard.consume(opts.challengeId, 'uninstall', dir, dir)) {
         const challenge = this.guard.issue(
@@ -1164,7 +1214,7 @@ export class MarketService {
 
   getWebdavStatus(): WebdavSecretStatus {
     const meta = readWebdavSecretMeta(this.store.dataDir);
-    const st = this.store.getState();
+    const st = this.store.getStateReadonly();
     return {
       remembered: meta.remembered,
       ...(meta.url ? { url: meta.url } : {}),
@@ -1192,8 +1242,26 @@ export class MarketService {
   clearWebdavSecret(): WebdavSecretStatus {
     clearWebdavSecret(this.store.dataDir);
     this.stopWebdavAutoBackupScheduler();
+    if ((this.store.getStateReadonly().settings.webdavAutoBackupIntervalHours ?? 0) !== 0) {
+      this.store.patchSettings({ webdavAutoBackupIntervalHours: 0 });
+    }
     this.store.log('webdav_secret_clear', true, 'webdav');
     return this.getWebdavStatus();
+  }
+
+  clearWebdavHeaders(): WebdavSecretStatus {
+    const stored = readWebdavSecret(this.store.dataDir);
+    if (!stored) return this.getWebdavStatus();
+    if (stored.password) {
+      writeWebdavSecret(this.store.dataDir, {
+        url: stored.url,
+        username: stored.username,
+        password: stored.password,
+      });
+      this.store.log('webdav_headers_clear', true, stored.url, 'cleared remembered custom headers');
+      return this.getWebdavStatus();
+    }
+    return this.clearWebdavSecret();
   }
 
   private mergeWebdavHeaders(
@@ -1223,28 +1291,39 @@ export class MarketService {
     username?: string;
     password?: string;
     headers?: Record<string, string>;
+    clearHeaders?: boolean;
     remember?: boolean;
     selectedDirs?: string[];
+    fetchImpl?: typeof fetch;
   }) {
     const savedAuth = getWebdavAuthFor(this.store.dataDir, opts.url, opts.username ?? '');
     const effectivePassword =
       opts.password && opts.password.length > 0 ? opts.password : savedAuth?.password;
-    const effectiveHeaders = this.mergeWebdavHeaders(savedAuth?.headers, opts.headers);
+    const effectiveHeaders = opts.clearHeaders
+      ? this.mergeWebdavHeaders(undefined, opts.headers)
+      : this.mergeWebdavHeaders(savedAuth?.headers, opts.headers);
     const backup = this.exportBackup(opts.selectedDirs);
     const res = await pushBackupWebDav(backup, {
       url: opts.url,
       username: opts.username,
       password: effectivePassword,
       headers: effectiveHeaders,
+      fetchImpl: opts.fetchImpl,
     });
-    if (opts.remember && (effectivePassword || (effectiveHeaders && Object.keys(effectiveHeaders).length > 0))) {
-      writeWebdavSecret(this.store.dataDir, {
-        url: opts.url,
-        username: opts.username ?? '',
-        password: effectivePassword,
-        headers: effectiveHeaders,
-      });
-      this.reconfigureWebdavAutoBackupScheduler();
+    if (opts.remember) {
+      if (effectivePassword || (effectiveHeaders && Object.keys(effectiveHeaders).length > 0)) {
+        writeWebdavSecret(this.store.dataDir, {
+          url: opts.url,
+          username: opts.username ?? '',
+          password: effectivePassword,
+          headers: effectiveHeaders,
+        });
+        this.reconfigureWebdavAutoBackupScheduler();
+      } else if (opts.clearHeaders && savedAuth) {
+        this.clearWebdavSecret();
+      }
+    } else if (opts.clearHeaders && savedAuth) {
+      this.clearWebdavHeaders();
     }
     this.store.setLastWebdavBackup({ ok: true });
     const secrets = [effectivePassword ?? '', ...Object.values(effectiveHeaders ?? {})];
@@ -1257,26 +1336,37 @@ export class MarketService {
     username?: string;
     password?: string;
     headers?: Record<string, string>;
+    clearHeaders?: boolean;
     remember?: boolean;
+    fetchImpl?: typeof fetch;
   }) {
     const savedAuth = getWebdavAuthFor(this.store.dataDir, opts.url, opts.username ?? '');
     const effectivePassword =
       opts.password && opts.password.length > 0 ? opts.password : savedAuth?.password;
-    const effectiveHeaders = this.mergeWebdavHeaders(savedAuth?.headers, opts.headers);
+    const effectiveHeaders = opts.clearHeaders
+      ? this.mergeWebdavHeaders(undefined, opts.headers)
+      : this.mergeWebdavHeaders(savedAuth?.headers, opts.headers);
     const backup = await pullBackupWebDav({
       url: opts.url,
       username: opts.username,
       password: effectivePassword,
       headers: effectiveHeaders,
+      fetchImpl: opts.fetchImpl,
     });
-    if (opts.remember && (effectivePassword || (effectiveHeaders && Object.keys(effectiveHeaders).length > 0))) {
-      writeWebdavSecret(this.store.dataDir, {
-        url: opts.url,
-        username: opts.username ?? '',
-        password: effectivePassword,
-        headers: effectiveHeaders,
-      });
-      this.reconfigureWebdavAutoBackupScheduler();
+    if (opts.remember) {
+      if (effectivePassword || (effectiveHeaders && Object.keys(effectiveHeaders).length > 0)) {
+        writeWebdavSecret(this.store.dataDir, {
+          url: opts.url,
+          username: opts.username ?? '',
+          password: effectivePassword,
+          headers: effectiveHeaders,
+        });
+        this.reconfigureWebdavAutoBackupScheduler();
+      } else if (opts.clearHeaders && savedAuth) {
+        this.clearWebdavSecret();
+      }
+    } else if (opts.clearHeaders && savedAuth) {
+      this.clearWebdavHeaders();
     }
     const secrets = [effectivePassword ?? '', ...Object.values(effectiveHeaders ?? {})];
     this.store.log('webdav_pull', true, opts.url, `fetched ${backup.plugins.length} plugin(s)`, secrets);
@@ -1458,13 +1548,13 @@ export class MarketService {
   // --- Self-Update Channels ---
 
   getEffectiveChannel(): UpdateChannel {
-    return resolveChannel(this.store.getState().settings.updateChannel, MARKET_VERSION);
+    return resolveChannel(this.store.getStateReadonly().settings.updateChannel, MARKET_VERSION);
   }
 
   async checkSelfUpdate(opts?: { channelOverride?: UpdateChannel; fetchImpl?: typeof fetch }): Promise<SelfUpdateInfo> {
     const info = await runSelfUpdateCheck({
       currentVersion: MARKET_VERSION,
-      settings: this.store.getState().settings,
+      settings: this.store.getStateReadonly().settings,
       pluginsDir: this.store.pluginsDir,
       channelOverride: opts?.channelOverride,
       fetchImpl: opts?.fetchImpl,

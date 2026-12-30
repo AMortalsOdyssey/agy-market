@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createSnapshot } from '../backup/snapshot.js';
+import { isSelfPluginName } from '../plugins/installer.js';
 import type { MarketStore } from '../store/index.js';
 import type {
   InstallSourceKind,
@@ -184,7 +185,7 @@ export function importPresetDocument(store: MarketStore, raw: unknown): PluginPr
     const rec = item as Record<string, unknown>;
     const pName = typeof rec.name === 'string' ? rec.name.trim() : '';
     const pDir = typeof rec.dir === 'string' && rec.dir.trim() ? rec.dir.trim() : pName;
-    if (!pName || pName === 'agy-market' || pDir === 'agy-market') continue;
+    if (!pName || isSelfPluginName(pName) || isSelfPluginName(pDir)) continue;
     let validSource: InstallSourceKind | undefined;
     if (rec.installSource !== undefined) {
       if (typeof rec.installSource !== 'string' || !VALID_INSTALL_SOURCES.has(rec.installSource as InstallSourceKind)) {

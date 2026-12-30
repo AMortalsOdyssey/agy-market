@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import { isValidGithubSlug } from '../net/http.js';
 import { scanPluginDirectory } from '../scanner/capabilities.js';
 import { checkPluginDirectoryCompatibility } from './compatibility.js';
+import { parseJsonc } from './jsonc.js';
 import type {
   CapabilityScanResult,
   CatalogPlugin,
@@ -11,6 +12,8 @@ import type {
   PluginCompatibilityReport,
   PluginComponents,
 } from '../types.js';
+
+export { parseJsonc };
 
 export const ALLOWED_PLUGIN_MANIFEST_FIELDS = new Set([
   'name',
@@ -23,6 +26,8 @@ export const ALLOWED_PLUGIN_MANIFEST_FIELDS = new Set([
   'homepage',
   'repository',
   'disabled',
+  'preserve',
+  'userFiles',
 ]);
 
 export const ICON_MIME_BY_EXT: Record<string, string> = {
@@ -130,89 +135,6 @@ export function readLocalLogoDataUri(pluginDir: string, logoRel: unknown): strin
   return readValidatedLogoDataUri(checked);
 }
 
-/**
- * Strip single-line `//`, block `/* ... *\/` comments, and trailing commas from JSONC
- * while preserving strings accurately (including `", ]"` inside string values).
- * Matches Antigravity's JSONC plugin.json loader.
- */
-export function parseJsonc(raw: string): unknown {
-  let noComments = '';
-  let i = 0;
-  let inString = false;
-  let escaped = false;
-
-  while (i < raw.length) {
-    const ch = raw[i]!;
-    const next = raw[i + 1];
-    if (inString) {
-      noComments += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      noComments += ch;
-      i += 1;
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      i += 2;
-      while (i < raw.length && raw[i] !== '\n') i += 1;
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      i += 2;
-      while (i < raw.length && !(raw[i] === '*' && raw[i + 1] === '/')) i += 1;
-      i += 2;
-      continue;
-    }
-    noComments += ch;
-    i += 1;
-  }
-
-  // Strip trailing commas before } or ] ONLY outside string literals
-  let cleaned = '';
-  inString = false;
-  escaped = false;
-  for (let j = 0; j < noComments.length; j += 1) {
-    const ch = noComments[j]!;
-    if (inString) {
-      cleaned += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === '\\') {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      continue;
-    }
-    if (ch === '"') {
-      inString = true;
-      cleaned += ch;
-      continue;
-    }
-    if (ch === ',') {
-      let k = j + 1;
-      while (k < noComments.length && /\s/.test(noComments[k]!)) k += 1;
-      const after = noComments[k];
-      if (after === '}' || after === ']') {
-        continue;
-      }
-    }
-    cleaned += ch;
-  }
-
-  return JSON.parse(cleaned);
-}
-
 function readJsonFileSafe(filePath: string): Record<string, unknown> | null {
   if (!fs.existsSync(filePath)) return null;
   try {
@@ -252,12 +174,19 @@ function listMarkdownFiles(dir: string): string[] {
   }
 }
 
+function safeHttpsExternalUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return /^https:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
 function normalizeRepoUrl(raw: unknown): string | undefined {
-  if (typeof raw === 'string') return raw.replace(/^git\+/, '').replace(/\.git$/, '');
-  if (raw && typeof raw === 'object' && typeof (raw as { url?: unknown }).url === 'string') {
-    return ((raw as { url: string }).url).replace(/^git\+/, '').replace(/\.git$/, '');
+  let candidate: string | undefined;
+  if (typeof raw === 'string') candidate = raw.trim().replace(/^git\+/, '').replace(/\.git$/, '');
+  else if (raw && typeof raw === 'object' && typeof (raw as { url?: unknown }).url === 'string') {
+    candidate = ((raw as { url: string }).url).trim().replace(/^git\+/, '').replace(/\.git$/, '');
   }
-  return undefined;
+  return safeHttpsExternalUrl(candidate);
 }
 
 function normalizeAuthor(raw: unknown): string | undefined {
@@ -268,7 +197,7 @@ function normalizeAuthor(raw: unknown): string | undefined {
   return undefined;
 }
 
-function findGroupForPlugin(state: MarketStateData, dir: string): string | undefined {
+function findGroupForPlugin(state: Readonly<MarketStateData>, dir: string): string | undefined {
   for (const g of state.groupOrder) {
     if (Object.hasOwn(state.groups, g) && state.groups[g]?.includes(dir)) return g;
   }
@@ -339,7 +268,7 @@ function setCachedDiskScan(key: string, val: CachedPluginDiskScan): void {
 
 export function scanInstalledPlugins(
   pluginsDir: string,
-  state: MarketStateData,
+  state: Readonly<MarketStateData>,
   catalog: CatalogPlugin[] = [],
 ): InstalledPlugin[] {
   if (!fs.existsSync(pluginsDir)) return [];
@@ -442,7 +371,7 @@ export function scanInstalledPlugins(
             : {};
         const mcpServers = Object.keys(mcpServersObj).sort();
 
-        scan = scanPluginDirectory(fullPath);
+        scan = scanPluginDirectory(fullPath, { isInstalledDir: true });
         compatibility = checkPluginDirectoryCompatibility(fullPath);
 
         const logoCheck = resolveSafePluginLogoPath(fullPath, manifest?.logo);
@@ -508,7 +437,7 @@ export function scanInstalledPlugins(
       catalogByName.get(name.toLowerCase()) ??
       (allowPublicNpm && pkgName ? catalogByNpm.get(pkgName.toLowerCase()) : undefined);
 
-    const repository = normalizeRepoUrl(manifest?.repository ?? pkg?.repository) ?? catalogMatch?.url;
+    const repository = normalizeRepoUrl(manifest?.repository ?? pkg?.repository) ?? safeHttpsExternalUrl(catalogMatch?.url);
     const githubMatch = repository?.match(/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)/i);
     const github = [managed?.github, catalogMatch?.github, githubMatch?.[1]].find((s) =>
       isValidGithubSlug(s?.trim()),
@@ -520,13 +449,13 @@ export function scanInstalledPlugins(
       displayName,
       version,
       description,
-      icon: localIcon ?? catalogMatch?.icon ?? null,
+      icon: localIcon ?? safeHttpsExternalUrl(catalogMatch?.icon) ?? null,
       path: fullPath,
       isSymlink,
       symlinkTarget,
       brokenSymlink: brokenSymlink || undefined,
       managedByMarket: Boolean(managed),
-      isSelf: name === 'agy-market' || entry.name === 'agy-market',
+      isSelf: name.toLowerCase() === 'agy-market' || entry.name.toLowerCase() === 'agy-market',
       installSource: managed?.installSource,
       installSpec: managed?.installSpec,
       npm: allowPublicNpm
@@ -534,9 +463,9 @@ export function scanInstalledPlugins(
         : undefined,
       github,
       homepage:
-        (typeof manifest?.homepage === 'string' ? manifest.homepage : undefined) ??
-        (typeof pkg?.homepage === 'string' ? pkg.homepage : undefined) ??
-        catalogMatch?.homepage,
+        safeHttpsExternalUrl(manifest?.homepage) ??
+        safeHttpsExternalUrl(pkg?.homepage) ??
+        safeHttpsExternalUrl(catalogMatch?.homepage),
       repository,
       author: normalizeAuthor(manifest?.author ?? pkg?.author) ?? catalogMatch?.owner,
       installedAt: managed?.installedAt,

@@ -2,15 +2,13 @@ import { randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { FILE_MODE, writeJsonAtomic } from 'agy-plugin-kit/io';
-import type { MarketStore } from '../store/index.js';
+import { sanitizePresetsList, sanitizeUserCatalogs, type MarketStore } from '../store/index.js';
 import type {
   InstallSourceKind,
   InstalledPlugin,
   MarketBackupPluginEntry,
   MarketSnapshotDoc,
-  PluginPreset,
   SnapshotSummary,
-  UserCatalogConfig,
 } from '../types.js';
 
 export const SNAPSHOT_FORMAT = 'agy-market/snapshot' as const;
@@ -100,7 +98,7 @@ export function validateSnapshotDoc(raw: unknown): { ok: true; doc: MarketSnapsh
       if (!Array.isArray(v) || !v.every((m) => typeof m === 'string')) {
         return { ok: false, error: `Snapshot group "${k}" must be an array of strings / 快照分组数据无效` };
       }
-      validGroups[k] = v.filter((m) => m.trim() !== '' && m !== 'agy-market');
+      validGroups[k] = v.filter((m) => m.trim() !== '' && m.trim().toLowerCase() !== 'agy-market');
     }
   }
 
@@ -132,8 +130,8 @@ export function validateSnapshotDoc(raw: unknown): { ok: true; doc: MarketSnapsh
         ? st.groupOrder.filter((x): x is string => typeof x === 'string' && !FORBIDDEN_KEYS.has(x) && Object.hasOwn(validGroups, x))
         : [],
       notes: validNotes,
-      userCatalogs: Array.isArray(st.userCatalogs) ? (st.userCatalogs as UserCatalogConfig[]) : [],
-      ...(Array.isArray(st.presets) ? { presets: st.presets as PluginPreset[] } : {}),
+      userCatalogs: sanitizeUserCatalogs(st.userCatalogs),
+      ...(Array.isArray(st.presets) ? { presets: sanitizePresetsList(st.presets) } : {}),
     },
   };
   return { ok: true, doc };
@@ -159,7 +157,7 @@ export function createSnapshot(
   reason = 'manual',
   maxSnapshots?: number,
 ): SnapshotSummary {
-  const state = store.getState();
+  const state = store.getStateReadonly();
   const cap = Math.max(1, Math.min(100, Math.round(maxSnapshots ?? state.settings.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS)));
   const now = new Date();
   const id = nextSnapshotId(now);

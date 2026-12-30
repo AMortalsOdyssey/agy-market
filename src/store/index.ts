@@ -6,8 +6,11 @@ import { redactText } from 'agy-plugin-kit/redact';
 import { validateSafeHttpsSettingUrl } from '../net/http.js';
 import type {
   AuditEntry,
+  InstallSourceKind,
   Locale,
   ManagedPluginMeta,
+  MarketBackup,
+  MarketBackupPluginEntry,
   MarketSettings,
   MarketStateData,
   PluginPreset,
@@ -24,10 +27,216 @@ export const MAX_NOTE_LEN = 240;
 
 const GROUP_NAME_RE = /^[\p{L}\p{N}_ -]{1,40}$/u;
 const CATALOG_ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const PRESET_NAME_RE = /^[\p{L}\p{N}_ .-]{1,48}$/u;
+const MAX_STORED_PRESETS = 50;
+const VALID_INSTALL_SOURCES = new Set<InstallSourceKind>(['catalog', 'npm', 'github', 'tarball', 'local']);
+const BUILTIN_PRESET_RESERVED_LOWER = new Set([
+  'builtin-db-ops',
+  'database & server ops',
+  'builtin-speed-memory',
+  'speed & context boost',
+  'builtin-full-suite',
+  'agy power suite',
+]);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 function isSafeRecordKey(key: string): boolean {
   return Boolean(key) && !FORBIDDEN_KEYS.has(key);
+}
+
+function isSelfDirName(raw: string): boolean {
+  return raw.trim().toLowerCase() === 'agy-market';
+}
+
+export function sanitizeUserCatalogs(
+  raw: unknown,
+  existingIds?: ReadonlySet<string>,
+  maxCount = MAX_USER_CATALOGS,
+): UserCatalogConfig[] {
+  if (!Array.isArray(raw) || maxCount <= 0) return [];
+  const seen = new Set<string>(existingIds ?? []);
+  const out: UserCatalogConfig[] = [];
+  for (const cat of raw) {
+    if (out.length >= maxCount) break;
+    if (!cat || typeof cat !== 'object' || Array.isArray(cat)) continue;
+    const rec = cat as Record<string, unknown>;
+    if (typeof rec.id !== 'string') continue;
+    const normId = rec.id.trim().toLowerCase();
+    if (!CATALOG_ID_RE.test(normId)) continue;
+    const validated = validateUserCatalogCandidate(
+      {
+        id: normId,
+        url: typeof rec.url === 'string' ? rec.url : undefined,
+        file: typeof rec.file === 'string' ? rec.file : undefined,
+        label:
+          rec.label && typeof rec.label === 'object' && !Array.isArray(rec.label)
+            ? (rec.label as { zh: string; en: string })
+            : undefined,
+        enabled: rec.enabled !== false,
+      },
+      seen,
+    );
+    if (!validated.ok) continue;
+    seen.add(validated.catalog.id);
+    out.push(validated.catalog);
+  }
+  return out;
+}
+
+export function sanitizePresetsList(raw: unknown): PluginPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PluginPreset[] = [];
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+
+  for (const item of raw) {
+    if (out.length >= MAX_STORED_PRESETS) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    if (!id || id.length > 80 || !isSafeRecordKey(id)) continue;
+    if (!PRESET_NAME_RE.test(name)) continue;
+    const idLower = id.toLowerCase();
+    const nameLower = name.toLowerCase();
+    if (BUILTIN_PRESET_RESERVED_LOWER.has(idLower) || BUILTIN_PRESET_RESERVED_LOWER.has(nameLower)) continue;
+    if (seenIds.has(idLower) || seenNames.has(nameLower)) continue;
+    if (!Array.isArray(obj.plugins) || obj.plugins.length === 0) continue;
+
+    const plugins: MarketBackupPluginEntry[] = [];
+    for (const p of obj.plugins) {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+      const rec = p as Record<string, unknown>;
+      const pName = typeof rec.name === 'string' ? rec.name.trim() : '';
+      const pDir = typeof rec.dir === 'string' && rec.dir.trim() ? rec.dir.trim() : pName;
+      if (!pName || isSelfDirName(pName) || isSelfDirName(pDir)) continue;
+      let validSource: InstallSourceKind | undefined;
+      if (rec.installSource !== undefined) {
+        if (typeof rec.installSource !== 'string' || !VALID_INSTALL_SOURCES.has(rec.installSource as InstallSourceKind)) {
+          continue;
+        }
+        validSource = rec.installSource as InstallSourceKind;
+      }
+      plugins.push({
+        dir: pDir,
+        name: pName,
+        ...(typeof rec.version === 'string' ? { version: rec.version } : {}),
+        ...(validSource ? { installSource: validSource } : {}),
+        ...(typeof rec.installSpec === 'string' ? { installSpec: rec.installSpec } : {}),
+        ...(typeof rec.npm === 'string' ? { npm: rec.npm } : {}),
+        ...(typeof rec.github === 'string' ? { github: rec.github } : {}),
+      });
+    }
+    if (plugins.length === 0) continue;
+
+    const descObj =
+      obj.description && typeof obj.description === 'object' && !Array.isArray(obj.description)
+        ? (obj.description as { zh?: unknown; en?: unknown })
+        : null;
+    const description =
+      typeof obj.description === 'string' && obj.description.trim()
+        ? { zh: obj.description.trim(), en: obj.description.trim() }
+        : descObj && (typeof descObj.zh === 'string' || typeof descObj.en === 'string')
+          ? {
+              zh: String(descObj.zh ?? descObj.en ?? ''),
+              en: String(descObj.en ?? descObj.zh ?? ''),
+            }
+          : undefined;
+
+    const createdAt =
+      typeof obj.createdAt === 'string' && !Number.isNaN(Date.parse(obj.createdAt))
+        ? obj.createdAt
+        : new Date().toISOString();
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && !Number.isNaN(Date.parse(obj.updatedAt))
+        ? obj.updatedAt
+        : undefined;
+
+    seenIds.add(idLower);
+    seenNames.add(nameLower);
+    out.push({
+      id,
+      name,
+      ...(description ? { description } : {}),
+      builtin: false,
+      plugins,
+      createdAt,
+      ...(updatedAt ? { updatedAt } : {}),
+    });
+  }
+
+  return out;
+}
+
+export function sanitizeBackupState(rawState: unknown): MarketBackup['state'] {
+  const st =
+    rawState && typeof rawState === 'object' && !Array.isArray(rawState)
+      ? (rawState as Record<string, unknown>)
+      : {};
+
+  const favorites: string[] = [];
+  const favSeen = new Set<string>();
+  if (Array.isArray(st.favorites)) {
+    for (const f of st.favorites) {
+      if (typeof f !== 'string') continue;
+      const trimmed = f.trim();
+      if (!trimmed || favSeen.has(trimmed)) continue;
+      favSeen.add(trimmed);
+      favorites.push(trimmed);
+    }
+  }
+
+  const rawGroups =
+    st.groups && typeof st.groups === 'object' && !Array.isArray(st.groups)
+      ? (st.groups as Record<string, unknown>)
+      : {};
+  const groups: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(rawGroups)) {
+    if (!isSafeRecordKey(k) || !GROUP_NAME_RE.test(k) || !Array.isArray(v)) continue;
+    const seenMembers = new Set<string>();
+    const cleanMembers: string[] = [];
+    for (const item of v) {
+      if (typeof item !== 'string') continue;
+      const m = item.trim();
+      if (!m || !isSafeRecordKey(m) || isSelfDirName(m) || seenMembers.has(m)) continue;
+      seenMembers.add(m);
+      cleanMembers.push(m);
+    }
+    groups[k] = cleanMembers;
+  }
+
+  const groupOrder: string[] = [];
+  if (Array.isArray(st.groupOrder)) {
+    for (const g of st.groupOrder) {
+      if (typeof g === 'string' && isSafeRecordKey(g) && Object.hasOwn(groups, g) && !groupOrder.includes(g)) {
+        groupOrder.push(g);
+      }
+    }
+  }
+  for (const k of Object.keys(groups)) {
+    if (!groupOrder.includes(k)) groupOrder.push(k);
+  }
+
+  const rawNotes =
+    st.notes && typeof st.notes === 'object' && !Array.isArray(st.notes)
+      ? (st.notes as Record<string, unknown>)
+      : {};
+  const notes: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawNotes)) {
+    if (!isSafeRecordKey(k) || typeof v !== 'string') continue;
+    const trimmed = v.trim().slice(0, MAX_NOTE_LEN);
+    if (trimmed) notes[k] = trimmed;
+  }
+
+  const userCatalogs = sanitizeUserCatalogs(st.userCatalogs);
+
+  return {
+    favorites,
+    groups,
+    groupOrder,
+    notes,
+    userCatalogs,
+  };
 }
 
 export function validateUserCatalogCandidate(
@@ -152,7 +361,7 @@ export class MarketStore {
     const sanitizedGroups: Record<string, string[]> = {};
     for (const [k, v] of Object.entries(rawGroups)) {
       if (!isSafeRecordKey(k) || !Array.isArray(v)) continue;
-      sanitizedGroups[k] = v.filter((x): x is string => typeof x === 'string' && x.trim() !== '' && x !== 'agy-market');
+      sanitizedGroups[k] = v.filter((x): x is string => typeof x === 'string' && x.trim() !== '' && !isSelfDirName(x));
     }
     const rawNotes =
       raw.notes && typeof raw.notes === 'object' && !Array.isArray(raw.notes)
@@ -187,8 +396,8 @@ export class MarketStore {
         ? raw.groupOrder.filter((x: unknown): x is string => typeof x === 'string' && isSafeRecordKey(x))
         : [],
       notes: sanitizedNotes,
-      userCatalogs: Array.isArray(raw.userCatalogs) ? raw.userCatalogs : [],
-      presets: Array.isArray(raw.presets) ? raw.presets : [],
+      userCatalogs: sanitizeUserCatalogs(raw.userCatalogs),
+      presets: sanitizePresetsList(raw.presets),
       managed: sanitizedManaged,
       dismissedUpdates: sanitizedDismissed,
       settings: {
@@ -213,6 +422,14 @@ export class MarketStore {
 
   private saveState(): void {
     writeJsonAtomic(this.statePath, this.state, FILE_MODE);
+  }
+
+  /**
+   * Internal zero-copy read-only view of state (avoids deep `structuredClone` on hot read paths).
+   * Callers MUST NOT mutate the returned object or nested arrays/maps.
+   */
+  getStateReadonly(): Readonly<MarketStateData> {
+    return this.state;
   }
 
   getState(): MarketStateData {
@@ -263,12 +480,12 @@ export class MarketStore {
     return { ...next };
   }
 
-  setLastWebdavBackup(result: { ok: boolean; ts?: string; error?: string }): void {
+  setLastWebdavBackup(result: { ok: boolean; ts?: string; error?: string }, extraSecrets: string[] = []): void {
     if (result.ok) {
       this.state.lastWebdavBackupAt = result.ts ?? new Date().toISOString();
       this.state.lastWebdavBackupError = undefined;
     } else {
-      this.state.lastWebdavBackupError = result.error ?? 'Unknown WebDAV error';
+      this.state.lastWebdavBackupError = redactText(result.error ?? 'Unknown WebDAV error', extraSecrets).slice(0, 500);
     }
     this.saveState();
   }
@@ -298,7 +515,7 @@ export class MarketStore {
     const cleanGroups: Record<string, string[]> = {};
     for (const [k, v] of Object.entries(nextState.groups)) {
       if (!isSafeRecordKey(k) || !Array.isArray(v)) continue;
-      cleanGroups[k] = v.filter((m): m is string => typeof m === 'string' && m.trim() !== '' && m !== 'agy-market');
+      cleanGroups[k] = v.filter((m): m is string => typeof m === 'string' && m.trim() !== '' && !isSelfDirName(m));
     }
     const cleanNotes: Record<string, string> = {};
     for (const [k, v] of Object.entries(nextState.notes)) {
@@ -311,9 +528,9 @@ export class MarketStore {
       if (!this.state.groupOrder.includes(k)) this.state.groupOrder.push(k);
     }
     this.state.notes = cleanNotes;
-    this.state.userCatalogs = structuredClone(nextState.userCatalogs);
+    this.state.userCatalogs = sanitizeUserCatalogs(nextState.userCatalogs);
     if (Array.isArray(nextState.presets)) {
-      this.state.presets = structuredClone(nextState.presets);
+      this.state.presets = sanitizePresetsList(nextState.presets);
     }
     this.saveState();
   }
@@ -432,7 +649,7 @@ export class MarketStore {
     const seen = new Set<string>();
     for (const m of members) {
       const dir = m.trim();
-      if (!dir || !isSafeRecordKey(dir) || seen.has(dir) || dir === 'agy-market') continue;
+      if (!dir || !isSafeRecordKey(dir) || seen.has(dir) || isSelfDirName(dir)) continue;
       if (validDirs && !validDirs.has(dir)) continue;
       seen.add(dir);
       kept.push(dir);
@@ -449,7 +666,7 @@ export class MarketStore {
 
   assignPluginToGroup(pluginDir: string, groupName: string | null): { ok: boolean; error?: string } {
     const dir = pluginDir.trim();
-    if (!dir || !isSafeRecordKey(dir) || dir === 'agy-market') {
+    if (!dir || !isSafeRecordKey(dir) || isSelfDirName(dir)) {
       return { ok: false, error: 'Cannot assign this plugin to a group / 无法将该插件加入分组' };
     }
     if (groupName !== null && (!isSafeRecordKey(groupName) || !Object.hasOwn(this.state.groups, groupName))) {
@@ -544,28 +761,18 @@ export class MarketStore {
     notes?: Record<string, string>;
     userCatalogs?: UserCatalogConfig[];
   }): { newFavorites: number; newGroups: number; newNotes: number; newCatalogs: number } {
+    const clean = sanitizeBackupState(incoming);
     let newFavorites = 0;
     let newGroups = 0;
     let newNotes = 0;
     let newCatalogs = 0;
 
-    for (const fav of incoming.favorites ?? []) {
-      if (typeof fav === 'string' && fav.trim() && !this.state.favorites.includes(fav)) {
+    for (const fav of clean.favorites) {
+      if (!this.state.favorites.includes(fav)) {
         this.state.favorites.push(fav);
         newFavorites += 1;
       }
     }
-
-    const incomingGroups =
-      incoming.groups && typeof incoming.groups === 'object' && !Array.isArray(incoming.groups)
-        ? incoming.groups
-        : {};
-    const orderedGroupNames = [
-      ...new Set([
-        ...(Array.isArray(incoming.groupOrder) ? incoming.groupOrder : []),
-        ...Object.keys(incomingGroups),
-      ]),
-    ];
 
     // Enforce single-group membership across all existing + incoming groups, excluding agy-market
     const assignedAnywhere = new Set<string>();
@@ -575,11 +782,9 @@ export class MarketStore {
       }
     }
 
-    for (const groupName of orderedGroupNames) {
-      if (typeof groupName !== 'string' || !isSafeRecordKey(groupName) || !GROUP_NAME_RE.test(groupName)) continue;
-      if (!Object.hasOwn(incomingGroups, groupName)) continue;
-      const incomingMembers = incomingGroups[groupName];
-      if (!Array.isArray(incomingMembers)) continue;
+    for (const groupName of clean.groupOrder) {
+      if (!Object.hasOwn(clean.groups, groupName)) continue;
+      const incomingMembers = clean.groups[groupName]!;
       if (!Object.hasOwn(this.state.groups, groupName)) {
         this.state.groups[groupName] = [];
         if (!this.state.groupOrder.includes(groupName)) {
@@ -587,42 +792,25 @@ export class MarketStore {
         }
         newGroups += 1;
       }
-      for (const rawMember of incomingMembers) {
-        if (typeof rawMember !== 'string') continue;
-        const m = rawMember.trim();
-        if (!m || !isSafeRecordKey(m) || m === 'agy-market' || assignedAnywhere.has(m)) continue;
+      for (const m of incomingMembers) {
+        if (assignedAnywhere.has(m)) continue;
         this.state.groups[groupName]!.push(m);
         assignedAnywhere.add(m);
       }
     }
 
-    for (const [dir, note] of Object.entries(incoming.notes ?? {})) {
-      if (!isSafeRecordKey(dir)) continue;
-      if (typeof note === 'string' && note.trim() && !Object.hasOwn(this.state.notes, dir)) {
-        this.state.notes[dir] = note.trim().slice(0, MAX_NOTE_LEN);
+    for (const [dir, note] of Object.entries(clean.notes)) {
+      if (!Object.hasOwn(this.state.notes, dir)) {
+        this.state.notes[dir] = note;
         newNotes += 1;
       }
     }
 
     const existingCatalogIds = new Set(this.state.userCatalogs.map((c) => c.id));
-    for (const cat of incoming.userCatalogs ?? []) {
-      if (this.state.userCatalogs.length >= MAX_USER_CATALOGS) break;
-      if (!cat || typeof cat !== 'object' || typeof cat.id !== 'string' || !CATALOG_ID_RE.test(cat.id.trim().toLowerCase())) {
-        continue;
-      }
-      const validated = validateUserCatalogCandidate(
-        {
-          id: cat.id.trim().toLowerCase(),
-          url: cat.url,
-          file: cat.file,
-          label: cat.label,
-          enabled: cat.enabled,
-        },
-        existingCatalogIds,
-      );
-      if (!validated.ok) continue;
-      this.state.userCatalogs.push(validated.catalog);
-      existingCatalogIds.add(validated.catalog.id);
+    const remainingSlots = Math.max(0, MAX_USER_CATALOGS - this.state.userCatalogs.length);
+    const toAdd = sanitizeUserCatalogs(clean.userCatalogs, existingCatalogIds, remainingSlots);
+    for (const cat of toAdd) {
+      this.state.userCatalogs.push(cat);
       newCatalogs += 1;
     }
 

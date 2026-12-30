@@ -1,36 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, X } from 'lucide-react';
 import { bridge } from '../bridge';
-
-const CN_PROXIES = ['https://ghfast.top/', 'https://gh-proxy.com/'];
-
-function buildImageCandidates(src: string, region: 'global' | 'cn', customProxy?: string): string[] {
-  const isGithubRaw = /^https:\/\/(?:raw\.githubusercontent\.com|github\.com\/)/i.test(src);
-  if (!isGithubRaw) return [src];
-  const out: string[] = [];
-  const normCustom = customProxy?.trim()
-    ? customProxy.trim().endsWith('/')
-      ? customProxy.trim()
-      : `${customProxy.trim()}/`
-    : '';
-  if (normCustom && normCustom.startsWith('https://')) {
-    out.push(`${normCustom}${src}`);
-  }
-  if (region === 'cn') {
-    for (const p of CN_PROXIES) {
-      const u = `${p}${src}`;
-      if (!out.includes(u)) out.push(u);
-    }
-    if (!out.includes(src)) out.push(src);
-  } else {
-    if (!out.includes(src)) out.push(src);
-    for (const p of CN_PROXIES) {
-      const u = `${p}${src}`;
-      if (!out.includes(u)) out.push(u);
-    }
-  }
-  return out;
-}
+import { buildGithubMediaCandidates } from '../media';
 
 export const GithubRoutedImg: React.FC<{
   src: string;
@@ -41,7 +12,7 @@ export const GithubRoutedImg: React.FC<{
   style?: React.CSSProperties;
   onClick?: () => void;
 }> = ({ src, alt, region = 'global', customProxy, className, style, onClick }) => {
-  const candidates = useMemo(() => buildImageCandidates(src, region, customProxy), [src, region, customProxy]);
+  const candidates = useMemo(() => buildGithubMediaCandidates(src, region, customProxy), [src, region, customProxy]);
   const [idx, setIdx] = useState(0);
   const [failed, setFailed] = useState(false);
 

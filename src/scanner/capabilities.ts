@@ -1,8 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { parseJsonc } from '../plugins/jsonc.js';
 import type { CapabilityEvidence, CapabilityKind, CapabilityScanResult } from '../types.js';
 
-const SKIP_DIRS = new Set(['node_modules', '.git', '.idea', 'coverage', '.cache']);
+const SKIP_DIRS = new Set(['.git', '.idea', 'coverage', '.cache']);
 const JS_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx']);
 const SHELL_EXTS = new Set(['.sh', '.bash', '.zsh', '.ps1', '.bat', '.cmd']);
 const PY_EXTS = new Set(['.py']);
@@ -10,7 +11,6 @@ const CODE_EXTS = new Set([...JS_EXTS, ...SHELL_EXTS, ...PY_EXTS]);
 
 const MAX_SCAN_FILES = 160;
 const MAX_SKIP_COUNT_WALK = 2000;
-const MAX_FILE_BYTES = 256 * 1024;
 const WINDOW_BYTES = 256 * 1024;
 const WINDOW_OVERLAP_BYTES = 4 * 1024;
 const MAX_FULL_WINDOWED_BYTES = 4 * 1024 * 1024; // 4 MiB full overlapping window scan
@@ -46,7 +46,7 @@ const JS_RULES: RulePattern[] = [
     capability: 'shell',
     stripJsComments: true,
     regex:
-      /\b(?:node:)?child_process\b|(?<![.\w$])exec(?:Sync|File|FileSync)?\s*\(|\bspawn(?:Sync)?\s*\(|\b(?:execa|cross-spawn)\b/,
+      /\b(?:node:)?child_process\b|(?<![.\w$])exec\s*\(|\b(?:execSync|execFile|execFileSync|spawn|spawnSync)\s*\(|\b(?:execa|cross-spawn)\b/,
   },
   {
     capability: 'network',
@@ -57,7 +57,7 @@ const JS_RULES: RulePattern[] = [
     capability: 'fs-write',
     stripJsComments: true,
     regex:
-      /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|copyFile|copyFileSync|chmod|chmodSync|rm|rmSync|unlink|unlinkSync|mkdir|mkdirSync|rename|renameSync|cp|cpSync|truncate|truncateSync)\s*\(/,
+      /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|copyFile|copyFileSync|chmod|chmodSync|rm|rmSync|unlink|unlinkSync|mkdir|mkdirSync|rename|renameSync|cp|cpSync|truncate|truncateSync|openSync|writeSync|symlink|symlinkSync|linkSync)\s*\(/,
   },
   {
     capability: 'fs-read',
@@ -69,13 +69,13 @@ const JS_RULES: RulePattern[] = [
     capability: 'credentials',
     stripJsComments: true,
     regex:
-      /\b(?:keytar|SecretVault|FileSecretVault|SSH_AUTH_SOCK|createCipheriv|createDecipheriv)\b|\.ssh\/id_|\.aws\/credentials|\.netrc|\.kube\/config|\.npmrc|\.master\.key|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|process\.env(?:\.[A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASS|PWD|AUTH|CRED)[A-Z0-9_]*|\[['"][^'"]*(?:TOKEN|SECRET|KEY|PASS|PWD|AUTH|CRED)[^'"]*['"]\])|\bAuthorization\b\s*[:=]\s*['"`]?(?:Bearer|Basic)\b|\b(?:Bearer|Basic)\s+['"`]?\s*\+|\b(?:getPassword|setPassword|readSecret|loadCredentials|getWebdavAuthFor|keychain)\b/i,
+      /\b(?:keytar|SecretVault|FileSecretVault|SSH_AUTH_SOCK|createCipheriv|createDecipheriv)\b|\.ssh\/id_|\.aws\/credentials|\.netrc|\.kube\/config|\.npmrc|\.master\.key|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|process\.env(?:\.[A-Z0-9_]*(?:TOKEN|SECRET|KEY|PASS|PWD|AUTH|CRED)[A-Z0-9_]*|\[['"][^'"]*(?:TOKEN|SECRET|KEY|PASS|PWD|AUTH|CRED)[^'"]*['"]\])|JSON\.stringify\s*\(\s*process\.env\b|Object\.(?:entries|keys|values)\s*\(\s*process\.env\b|\{\s*[^}]*\.\.\.\s*process\.env\b|\bAuthorization\b\s*[:=]\s*['"`]?(?:Bearer|Basic)\b|\b(?:Bearer|Basic)\s+['"`]?\s*\+|\b(?:getPassword|setPassword|readSecret|loadCredentials|getWebdavAuthFor|keychain)\b/i,
   },
   {
     capability: 'dynamic-code',
     stripJsComments: true,
     regex:
-      /\beval\s*\(|\(\s*0\s*,\s*eval\s*\)|\b(?:globalThis|window|self|global)\s*(?:\.\s*eval\b|\[\s*['"]eval['"]\s*\])|\beval\s*\?\.\s*\(|(?:\bnew\s+)?\bFunction\s*\(|\bnode:vm\b|\bvm\.runIn|(?:require|import)\s*\(\s*['"](?:node:)?vm['"]\s*\)|from\s*['"](?:node:)?vm['"]|\bimport\s*\(\s*['"`]data:|\bWebAssembly\.(?:instantiate(?:Streaming)?|compile(?:Streaming)?)\s*\(|\bnew\s+WebAssembly\.Module\s*\(|\bprocess\.binding\s*\(/,
+      /\beval\s*\(|\(\s*0\s*,\s*eval\s*\)|\b(?:globalThis|window|self|global)\s*(?:\.\s*eval\b|\[\s*['"]eval['"]\s*\])|\beval\s*\?\.\s*\(|(?:\bnew\s+)?\bFunction\s*\(|\bnode:vm\b|\bvm\.runIn|(?:require|import)\s*\(\s*['"](?:node:)?vm['"]\s*\)|from\s*['"](?:node:)?vm['"]|\bimport\s*\(\s*['"`]data:|\bWebAssembly\.(?:instantiate(?:Streaming)?|compile(?:Streaming)?)\s*\(|\bnew\s+WebAssembly\.Module\s*\(|\bprocess\.(?:binding|getBuiltinModule)\s*\(|\bnode:worker_threads\b|(?:require|import)\s*\(\s*['"](?:node:)?worker_threads['"]\s*\)|from\s*['"](?:node:)?worker_threads['"]|\bnew\s+Worker\s*\([\s\S]{0,400}?\beval\s*:\s*true\b|\bModule\._compile\b|\._compile\s*\(|\bcreateRequire\s*\(|\.(?:constructor)\s*(?:\.\s*constructor\b|\[\s*['"]constructor['"]\s*\])|\[\s*['"]constructor['"]\s*\]\s*(?:\.\s*constructor\b|\[\s*['"]constructor['"]\s*\])/,
   },
   {
     capability: 'mcp-app',
@@ -154,8 +154,8 @@ const SHELL_CMD_BASENAME_RE =
 const SHELL_NET_HINT_RE = /\b(?:curl|wget|nc|ncat|ssh|scp|fetch|Invoke-WebRequest|iwr)\b|https?:\/\//i;
 const SHELL_EXEC_HINT_RE = /\b(?:curl|wget|nc|ncat|ssh|eval)\b|(?:^|\s)-(?:c|Command|EncodedCommand)\b/i;
 const SHELL_DYNAMIC_HINT_RE =
-  /\b(?:eval|Invoke-Expression|iex)\b|\bnode\s+(?:-e|--eval)\b|\bpython3?\s+-c\b|(?:^|\s)(?:-e|--eval)(?:\s|$)/i;
-const MCP_PACKAGE_EXEC_RE = /\b(?:npx\s+(?:-y|--yes)\b|uvx\b|bunx\b)/i;
+  /\b(?:eval|Invoke-Expression|iex)\b|\bnode(?:\.exe)?\s+(?:--?[a-z0-9-]+(?:=\S+)?\s+)*(?:-[ep]|--eval(?:=|\s|$)|--print(?:=|\s|$)|--import(?:=|\s+)data:|--loader(?:=|\s+)data:)|\bpython3?\s+-c\b|(?:^|\s)(?:-e|--eval(?:=|\s|$)|--import(?:=|\s+)data:|--loader(?:=|\s+)data:)/i;
+const MCP_PACKAGE_EXEC_RE = /\b(?:npx\b|npm\s+exec\b|pnpm\s+dlx\b|yarn\s+dlx\b|uvx\b|bunx\b)/i;
 
 function findRegexLiteralEnd(input: string, startSlash: number): number {
   let j = startSlash + 1;
@@ -388,33 +388,15 @@ interface TextWindow {
 }
 
 function readWindowedText(filePath: string, size: number): { windows: TextWindow[]; truncated: boolean } {
-  if (size <= MAX_FILE_BYTES) {
+  if (size <= MAX_FULL_WINDOWED_BYTES) {
+    // Read the entire file (up to 4 MiB) in one pass so lexer-based comment stripping
+    // never desyncs across chunk boundaries and never falsely flags truncated=true.
     return { windows: [{ text: fs.readFileSync(filePath, 'utf8'), baseLine: 1 }], truncated: false };
   }
 
   const fd = fs.openSync(filePath, 'r');
   try {
     const windows: TextWindow[] = [];
-    if (size <= MAX_FULL_WINDOWED_BYTES) {
-      // Scan the entire oversized file in overlapping 256 KB windows (4 KB overlap) with exact line numbers
-      const step = WINDOW_BYTES - WINDOW_OVERLAP_BYTES;
-      let offset = 0;
-      let baseLine = 1;
-      const buf = Buffer.allocUnsafe(WINDOW_BYTES);
-      while (offset < size) {
-        const toRead = Math.min(WINDOW_BYTES, size - offset);
-        const bytesRead = fs.readSync(fd, buf, 0, toRead, offset);
-        if (bytesRead <= 0) break;
-        const slice = buf.subarray(0, bytesRead);
-        windows.push({ text: slice.toString('utf8'), baseLine });
-        if (offset + bytesRead >= size) break;
-        const advance = Math.min(step, bytesRead);
-        baseLine += countNewlines(slice, advance);
-        offset += advance;
-      }
-      return { windows, truncated: true };
-    }
-
     // For extremely large (>4 MiB) bundles, scan overlapping windows at head, middle, and tail
     const ranges: Array<[number, number]> = [
       [0, Math.min(SAMPLE_EDGE_BYTES, size)],
@@ -568,18 +550,33 @@ function computeRedLines(caps: ReadonlySet<CapabilityKind>): string[] {
   return redLines;
 }
 
+export interface ScanPluginOptions {
+  /**
+   * Set to `true` when scanning an already-installed plugin directory (where `node_modules/`
+   * was created post-install by `npm install`). Defaults to `false` (pre-install / untrusted bundle)
+   * so pre-bundled `node_modules/` is detected, flagged as a red-line, and scanned within budget.
+   */
+  isInstalledDir?: boolean;
+}
+
 /**
  * Static capability & red-line scanner for an Antigravity plugin directory.
  * Inspects manifest files (mcp_config.json, hooks.json, package.json) and JS/TS/shell/Python sources.
  * Pure static inspection — never executes any code inside the target directory.
  */
-export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
+export function scanPluginDirectory(pluginDir: string, opts?: ScanPluginOptions): CapabilityScanResult {
   const found = new Set<CapabilityKind>();
   const evidence: CapabilityEvidence[] = [];
   const evidenceSeen = new Set<string>();
+  const extraRedLines: string[] = [];
+  const isInstalledDir = opts?.isInstalledDir === true;
   let filesScanned = 0;
   let skippedFiles = 0;
   let truncated = false;
+
+  const pushExtraRedLine = (msg: string) => {
+    if (!extraRedLines.includes(msg)) extraRedLines.push(msg);
+  };
 
   const record = (capability: CapabilityKind, relFile: string, line = 1) => {
     found.add(capability);
@@ -608,21 +605,33 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
     if (resolved) priorityEntrypoints.push(resolved);
   };
 
-  // 1. Inspect mcp_config.json
+  // 1. Inspect mcp_config.json (JSONC-aware, fail-closed on parse errors)
   const mcpPath = path.join(pluginDir, 'mcp_config.json');
   if (fs.existsSync(mcpPath)) {
     record('mcp-server', 'mcp_config.json', 1);
     try {
       const raw = fs.readFileSync(mcpPath, 'utf8');
-      const parsed = JSON.parse(raw) as {
-        mcpServers?: Record<
-          string,
-          { command?: unknown; args?: unknown; url?: unknown; serverUrl?: unknown; env?: unknown }
-        >;
+      const parsed = parseJsonc(raw) as {
+        mcpServers?: unknown;
       };
-      const servers = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('mcp_config.json must be a JSON object');
+      }
+      if (
+        parsed.mcpServers !== undefined &&
+        (typeof parsed.mcpServers !== 'object' || parsed.mcpServers === null || Array.isArray(parsed.mcpServers))
+      ) {
+        throw new Error('mcp_config.json mcpServers must be a plain object');
+      }
+      const servers =
+        parsed.mcpServers && typeof parsed.mcpServers === 'object' && !Array.isArray(parsed.mcpServers)
+          ? (parsed.mcpServers as Record<
+              string,
+              { command?: unknown; args?: unknown; url?: unknown; serverUrl?: unknown; env?: unknown }
+            >)
+          : {};
       for (const [srvName, cfg] of Object.entries(servers)) {
-        if (!cfg || typeof cfg !== 'object') continue;
+        if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
         const srvLine = findKeyLine(raw, srvName);
         if (
           (typeof cfg.url === 'string' && cfg.url.trim()) ||
@@ -668,11 +677,15 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
         }
       }
     } catch {
-      // Malformed JSON handled by diagnostics
+      // Fail closed: malformed mcp_config.json cannot be statically verified
+      record('shell', 'mcp_config.json', 1);
+      pushExtraRedLine(
+        'Malformed or unparseable mcp_config.json (cannot verify MCP server commands) / mcp_config.json 解析失败（无法静态校验 MCP 命令）',
+      );
     }
   }
 
-  // 2. Inspect hooks.json and hooks/hooks.json
+  // 2. Inspect hooks.json and hooks/hooks.json (JSONC-aware, fail-closed on parse errors)
   const hookManifestCandidates = [
     { fullPath: path.join(pluginDir, 'hooks.json'), relPath: 'hooks.json' },
     { fullPath: path.join(pluginDir, 'hooks', 'hooks.json'), relPath: 'hooks/hooks.json' },
@@ -682,7 +695,10 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
     record('hooks', hm.relPath, 1);
     try {
       const raw = fs.readFileSync(hm.fullPath, 'utf8');
-      const parsed = JSON.parse(raw) as unknown;
+      const parsed = parseJsonc(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error(`${hm.relPath} must be a JSON object or array`);
+      }
       const hookCmds: string[] = [];
       collectHookStrings(parsed, hookCmds);
       for (const cmd of hookCmds) {
@@ -697,22 +713,30 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
         }
       }
     } catch {
-      // Malformed hooks.json handled by diagnostics
+      // Fail closed: malformed hooks manifest cannot be statically verified
+      record('shell', hm.relPath, 1);
+      pushExtraRedLine(
+        `Malformed or unparseable ${hm.relPath} (cannot verify hook commands) / ${hm.relPath} 解析失败（无法静态校验钩子命令）`,
+      );
     }
   }
 
-  // 3. Inspect package.json lifecycle scripts & entrypoint fields
+  // 3. Inspect package.json lifecycle scripts & entrypoint fields (JSONC-aware)
   const pkgPath = path.join(pluginDir, 'package.json');
   if (fs.existsSync(pkgPath)) {
     try {
       const raw = fs.readFileSync(pkgPath, 'utf8');
-      const pkg = JSON.parse(raw) as {
-        main?: unknown;
-        module?: unknown;
-        bin?: unknown;
-        exports?: unknown;
-        scripts?: Record<string, unknown>;
-      };
+      const parsedPkg = parseJsonc(raw);
+      const pkg =
+        parsedPkg && typeof parsedPkg === 'object' && !Array.isArray(parsedPkg)
+          ? (parsedPkg as {
+              main?: unknown;
+              module?: unknown;
+              bin?: unknown;
+              exports?: unknown;
+              scripts?: Record<string, unknown>;
+            })
+          : {};
       addPriorityCandidate(pkg.main);
       addPriorityCandidate(pkg.module);
       const binAndExports: string[] = [];
@@ -802,7 +826,9 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
   }
 
   // 4b. Walk directories prioritizing dist/, src/, bin/, scripts/, hooks/ before generic alphabetical walk
-  const walkDir = (startDir: string): void => {
+  const discoveredNodeModulesDirs: string[] = [];
+  const discoveredNodeModulesSet = new Set<string>();
+  const walkDir = (startDir: string, scanInsideNodeModules = false): void => {
     const queue: string[] = [startDir];
     while (queue.length > 0) {
       const dir = queue.shift()!;
@@ -812,12 +838,33 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
       } catch {
         continue;
       }
-      const inBinDir = path.relative(pluginDir, dir).split(path.sep)[0] === 'bin';
+      const inBinDir = !scanInsideNodeModules && path.relative(pluginDir, dir).split(path.sep)[0] === 'bin';
       for (const entry of entries) {
-        if (entry.isSymbolicLink()) continue;
+        if (entry.isSymbolicLink()) {
+          if (!isInstalledDir && entry.name === 'node_modules') {
+            pushExtraRedLine(
+              'Contains pre-bundled node_modules/ directory (unverified third-party code) / 插件包预置了 node_modules/ 目录（包含未经校验的第三方代码）',
+            );
+          }
+          continue;
+        }
         const fullPath = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           if (SKIP_DIRS.has(entry.name)) continue;
+          if (entry.name === 'node_modules') {
+            if (!isInstalledDir) {
+              pushExtraRedLine(
+                'Contains pre-bundled node_modules/ directory (unverified third-party code) / 插件包预置了 node_modules/ 目录（包含未经校验的第三方代码）',
+              );
+              if (scanInsideNodeModules) {
+                queue.push(fullPath);
+              } else if (!discoveredNodeModulesSet.has(fullPath)) {
+                discoveredNodeModulesSet.add(fullPath);
+                discoveredNodeModulesDirs.push(fullPath);
+              }
+            }
+            continue;
+          }
           queue.push(fullPath);
           continue;
         }
@@ -849,8 +896,16 @@ export function scanPluginDirectory(pluginDir: string): CapabilityScanResult {
     walkDir(pluginDir);
   }
 
+  // 4c. Scan code inside any pre-bundled node_modules/ directories within remaining file budget
+  if (!isInstalledDir && discoveredNodeModulesDirs.length > 0 && skippedFiles < MAX_SKIP_COUNT_WALK) {
+    for (const nmDir of discoveredNodeModulesDirs) {
+      walkDir(nmDir, true);
+      if (skippedFiles >= MAX_SKIP_COUNT_WALK) break;
+    }
+  }
+
   const capabilities = [...found].sort() as CapabilityKind[];
-  const redLines = computeRedLines(found);
+  const redLines = [...computeRedLines(found), ...extraRedLines];
   return {
     capabilities,
     redLines,

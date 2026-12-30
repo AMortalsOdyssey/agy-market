@@ -146,8 +146,15 @@ async function runCmdAsync(
   args: string[],
   cwd: string,
   timeoutMs = 120_000,
-  opts?: { shell?: boolean },
-): Promise<{ ok: boolean; stdout: string; stderr: string; code: number }> {
+  opts?: { shell?: boolean; env?: NodeJS.ProcessEnv },
+): Promise<{
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  code: number;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+}> {
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
@@ -155,11 +162,14 @@ async function runCmdAsync(
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    let stdoutTruncated = false;
+    let stderrTruncated = false;
 
     const child = spawn(cmd, args, {
       cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       shell: opts?.shell ?? false,
+      ...(opts?.env ? { env: opts.env } : {}),
     });
 
     const finish = (code: number, extraErr?: string) => {
@@ -169,7 +179,14 @@ async function runCmdAsync(
       const stdout = Buffer.concat(stdoutChunks).toString('utf8');
       const stderrBase = Buffer.concat(stderrChunks).toString('utf8');
       const stderr = extraErr ? (stderrBase ? `${stderrBase}\n${extraErr}` : extraErr) : stderrBase;
-      resolve({ ok: code === 0 && !extraErr && !timedOut, stdout, stderr, code });
+      resolve({
+        ok: code === 0 && !extraErr && !timedOut,
+        stdout,
+        stderr,
+        code,
+        stdoutTruncated,
+        stderrTruncated,
+      });
     };
 
     const timer = setTimeout(() => {
@@ -195,6 +212,8 @@ async function runCmdAsync(
       if (stdoutBytes + chunk.byteLength <= MAX_CMD_OUTPUT_BYTES) {
         stdoutChunks.push(chunk);
         stdoutBytes += chunk.byteLength;
+      } else {
+        stdoutTruncated = true;
       }
     });
 
@@ -202,6 +221,8 @@ async function runCmdAsync(
       if (stderrBytes + chunk.byteLength <= MAX_CMD_OUTPUT_BYTES) {
         stderrChunks.push(chunk);
         stderrBytes += chunk.byteLength;
+      } else {
+        stderrTruncated = true;
       }
     });
 
@@ -330,9 +351,13 @@ function verifyExtractedTree(destDir: string): void {
  */
 export async function extractTarballSafely(tarballPath: string, destDir: string): Promise<string> {
   const cwd = path.dirname(tarballPath);
-  const verbose = await runCmdAsync('tar', ['-tvzf', tarballPath], cwd, 30_000);
+  const tarEnv: NodeJS.ProcessEnv = { ...process.env, LC_ALL: 'C', LANG: 'C' };
+  const verbose = await runCmdAsync('tar', ['-tvzf', tarballPath], cwd, 30_000, { env: tarEnv });
   if (!verbose.ok) {
     throw new Error(`Failed to inspect archive: ${verbose.stderr || 'invalid tar.gz'}`);
+  }
+  if (verbose.stdoutTruncated || verbose.stderrTruncated) {
+    throw new Error('Archive verbose listing exceeded output safety limit (truncated)');
   }
   const verboseLines = verbose.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (verboseLines.length === 0) throw new Error('Archive is empty');
@@ -360,9 +385,12 @@ export async function extractTarballSafely(tarballPath: string, destDir: string)
     }
   }
 
-  const list = await runCmdAsync('tar', ['-tzf', tarballPath], cwd, 30_000);
+  const list = await runCmdAsync('tar', ['-tzf', tarballPath], cwd, 30_000, { env: tarEnv });
   if (!list.ok) {
     throw new Error(`Failed to list archive paths: ${list.stderr || 'invalid tar.gz'}`);
+  }
+  if (list.stdoutTruncated || list.stderrTruncated) {
+    throw new Error('Archive path listing exceeded output safety limit (truncated)');
   }
   const entries = list.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (entries.length === 0) throw new Error('Archive is empty');
@@ -381,11 +409,12 @@ export async function extractTarballSafely(tarballPath: string, destDir: string)
     ['-xzf', tarballPath, '--no-same-owner', '--no-same-permissions', '-C', destDir],
     destDir,
     60_000,
+    { env: tarEnv },
   );
   if (!ext.ok && /(?:unrecognized|unknown|illegal)\s+option/i.test(ext.stderr)) {
     fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
-    ext = await runCmdAsync('tar', ['-xzf', tarballPath, '-C', destDir], destDir, 60_000);
+    ext = await runCmdAsync('tar', ['-xzf', tarballPath, '-C', destDir], destDir, 60_000, { env: tarEnv });
   }
   if (!ext.ok) {
     throw new Error(`Failed to extract archive: ${ext.stderr}`);
@@ -425,17 +454,99 @@ function validateExtractedPlugin(dir: string): { name: string; version?: string;
   const pkgFile = path.join(dir, 'package.json');
   if (fs.existsSync(pkgFile)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8')) as {
-        version?: string;
-        dependencies?: Record<string, string>;
-      };
+      const parsed = parseJsonc(fs.readFileSync(pkgFile, 'utf8'));
+      const pkg =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as {
+              version?: string;
+              dependencies?: Record<string, string>;
+              optionalDependencies?: Record<string, string>;
+            })
+          : {};
       if (!version && typeof pkg.version === 'string') version = pkg.version;
-      hasDependencies = Boolean(pkg.dependencies && Object.keys(pkg.dependencies).length > 0);
+      const hasDeps = Boolean(
+        pkg.dependencies &&
+          typeof pkg.dependencies === 'object' &&
+          !Array.isArray(pkg.dependencies) &&
+          Object.keys(pkg.dependencies).length > 0,
+      );
+      const hasOptDeps = Boolean(
+        pkg.optionalDependencies &&
+          typeof pkg.optionalDependencies === 'object' &&
+          !Array.isArray(pkg.optionalDependencies) &&
+          Object.keys(pkg.optionalDependencies).length > 0,
+      );
+      hasDependencies = hasDeps || hasOptDeps;
     } catch {
       // non-fatal
     }
   }
   return { name, version, hasDependencies };
+}
+
+function computeDirectoryContentDigest(
+  rootDir: string,
+  opts?: { excludeTopDirs?: ReadonlySet<string> },
+): string {
+  const files = listRegularFilesSafe(rootDir, opts);
+  const hash = createHash('sha256');
+  for (const rel of files) {
+    const buf = fs.readFileSync(path.join(rootDir, ...rel.split('/')));
+    hash.update(`${Buffer.byteLength(rel, 'utf8')}:${rel}\0${buf.byteLength}\0`);
+    hash.update(buf);
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function removeBundledNpmrcFiles(rootDir: string): number {
+  let removed = 0;
+  const stack: string[] = [rootDir];
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules' || entry.name === '.git') continue;
+        stack.push(full);
+      } else if (entry.isFile() && entry.name.toLowerCase() === '.npmrc') {
+        try {
+          fs.unlinkSync(full);
+          removed += 1;
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  return removed;
+}
+
+function buildIsolatedNpmEnv(emptyNpmrcPath: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  const blockedLower = new Set([
+    'npm_config_userconfig',
+    'npm_config_globalconfig',
+    'npm_config_ignore_scripts',
+    'npm_config_script_shell',
+    'npm_config_onload_script',
+  ]);
+  for (const [k, v] of Object.entries(process.env)) {
+    if (blockedLower.has(k.toLowerCase())) continue;
+    env[k] = v;
+  }
+  env['NPM_CONFIG_USERCONFIG'] = emptyNpmrcPath;
+  env['npm_config_userconfig'] = emptyNpmrcPath;
+  env['NPM_CONFIG_GLOBALCONFIG'] = emptyNpmrcPath;
+  env['npm_config_globalconfig'] = emptyNpmrcPath;
+  return env;
 }
 
 export interface InstallRequest {
@@ -457,7 +568,7 @@ export interface InstallRequest {
     args: string[],
     cwd: string,
     timeoutMs: number,
-    opts?: { shell?: boolean },
+    opts?: { shell?: boolean; env?: NodeJS.ProcessEnv },
   ) => Promise<{ ok: boolean; stdout: string; stderr: string; code: number }>;
   /** Optional hook invoked after staging scan and strictly before modifying the target plugin directory. */
   onBeforeSwap?: (info: {
@@ -597,6 +708,16 @@ function githubApiHeaders(): Record<string, string> {
   return headers;
 }
 
+function assertSafeGithubRef(ref: string): void {
+  if (!ref || ref.startsWith('/') || ref.endsWith('/') || ref.includes('//')) {
+    throw new Error(`Invalid GitHub ref "${ref}": leading/trailing or empty path segments are not allowed`);
+  }
+  const segs = ref.split('/');
+  if (segs.some((s) => s === '' || s === '.' || s === '..')) {
+    throw new Error(`Invalid GitHub ref "${ref}": path traversal segments are not allowed`);
+  }
+}
+
 export async function resolveGithubArchiveUrl(
   spec: string,
   settings: MarketSettings,
@@ -616,7 +737,9 @@ export async function resolveGithubArchiveUrl(
   }
   const slug = m[1]!;
   let ref = m[2];
-  if (!ref) {
+  if (ref !== undefined) {
+    assertSafeGithubRef(ref);
+  } else {
     try {
       const res = await fetchWithTimeout(`https://api.github.com/repos/${slug}`, {
         timeoutMs: 8_000,
@@ -626,7 +749,17 @@ export async function resolveGithubArchiveUrl(
       });
       if (res.ok) {
         const repo = (await res.json()) as { default_branch?: string };
-        ref = repo.default_branch || 'HEAD';
+        const candidate = typeof repo.default_branch === 'string' ? repo.default_branch.trim() : '';
+        if (candidate) {
+          try {
+            assertSafeGithubRef(candidate);
+            ref = candidate;
+          } catch {
+            ref = 'HEAD';
+          }
+        } else {
+          ref = 'HEAD';
+        }
       } else {
         ref = 'HEAD';
       }
@@ -638,15 +771,34 @@ export async function resolveGithubArchiveUrl(
   // Encode each path segment separately so branch names containing `/` (e.g. `release/v2`) remain valid
   const encodedRef = ref
     .split('/')
-    .filter((s) => s.length > 0)
     .map((seg) => encodeURIComponent(seg))
     .join('/');
   const archiveUrl = `https://codeload.github.com/${slug}/tar.gz/${encodedRef}`;
   return { archiveUrl, slug, ref };
 }
 
+/**
+ * Case-insensitive self-protection detector covering bare names, `./agy-market`,
+ * `@scope/agy-market`, `npm:agy-market`, version suffixes, and GitHub slugs.
+ */
+export function isSelfPluginName(raw?: string): boolean {
+  if (!raw) return false;
+  const cleaned = raw.trim().replace(/[\\/]+$/, '');
+  if (!cleaned) return false;
+  const lower = cleaned.toLowerCase();
+  if (lower === 'agy-market') return true;
+  const noProto = lower.replace(/^npm:/, '').replace(/^(?:\.[\\/])+/, '');
+  const noHash = noProto.replace(/#.*$/, '');
+  const noScope = noHash.replace(/^@[^/]+\//, '');
+  const noVer = noScope.replace(/@[^@/]+$/, '');
+  if (noVer === 'agy-market') return true;
+  const base = path.basename(cleaned.replace(/#.*$/, '')).toLowerCase();
+  if (base === 'agy-market') return true;
+  return false;
+}
+
 function assertNotSelfPlugin(dirName: string, pluginName?: string): void {
-  if (dirName.toLowerCase() === 'agy-market' || pluginName?.toLowerCase() === 'agy-market') {
+  if (isSelfPluginName(dirName) || isSelfPluginName(pluginName)) {
     throw new Error(
       'Refusing to install or overwrite agy-market from inside itself; use CLI `npx -y agy-market install` or Antigravity Customizations.',
     );
@@ -657,7 +809,7 @@ export async function installPlugin(
   store: MarketStore,
   req: InstallRequest,
 ): Promise<InstallOutcome> {
-  const settings = store.getState().settings;
+  const settings = store.getStateReadonly().settings;
   const pluginsDir = store.pluginsDir;
   fs.mkdirSync(pluginsDir, { recursive: true });
 
@@ -673,6 +825,7 @@ export async function installPlugin(
   const stagingRoot = path.join(pluginsDir, `.agy-market-tmp-${process.pid}-${Date.now().toString(36)}-${nonce}`);
   let backupPath: string | null = null;
   let finalTargetPath = '';
+  let commitDone = false;
 
   try {
     let sourceKind = req.sourceKind;
@@ -713,7 +866,16 @@ export async function installPlugin(
         const scan = scanPluginDirectory(localAbs);
 
         if (req.linkLocal) {
-          req.onBeforeSwap?.({ dir: dirName, name: validated.name, version: validated.version, scan });
+          const linkDigest = computeDirectoryContentDigest(localAbs, {
+            excludeTopDirs: new Set(['.git', '.idea']),
+          });
+          req.onBeforeSwap?.({
+            dir: dirName,
+            name: validated.name,
+            version: validated.version,
+            scan,
+            archiveSha256: linkDigest,
+          });
           const lockPath = path.join(store.dataDir, '.locks', `${dirName}.lock`);
           return await withFileLock(lockPath, async () => {
             const replacedExisting = pathExistsOrSymlink(finalTargetPath);
@@ -726,13 +888,30 @@ export async function installPlugin(
             }
             try {
               fs.symlinkSync(localAbs, finalTargetPath, process.platform === 'win32' ? 'junction' : 'dir');
+              const now = new Date().toISOString();
+              const prev = store.getManagedMeta(dirName);
+              store.setManagedMeta({
+                dir: dirName,
+                pluginName: validated.name,
+                installSource: 'local',
+                installSpec: localAbs,
+                installedAt: prev?.installedAt ?? now,
+                updatedAt: now,
+                version: validated.version,
+                catalogId: req.catalogPlugin?.id ?? prev?.catalogId,
+              });
+              clearInstalledPluginCache();
+              commitDone = true;
             } catch (symErr) {
-              if (backupPath && pathExistsOrSymlink(backupPath) && !pathExistsOrSymlink(finalTargetPath)) {
+              if (backupPath && pathExistsOrSymlink(backupPath)) {
                 try {
+                  if (pathExistsOrSymlink(finalTargetPath)) {
+                    removeExistingPath(finalTargetPath);
+                  }
                   await renameWithRetryAsync(backupPath, finalTargetPath, req.fsOps);
                   backupPath = null;
                 } catch {
-                  // best effort rollback
+                  // preserve backupPath for manual recovery
                 }
               }
               throw symErr;
@@ -741,19 +920,6 @@ export async function installPlugin(
               await removePathBestEffort(backupPath, req.fsOps);
               backupPath = null;
             }
-            const now = new Date().toISOString();
-            const prev = store.getManagedMeta(dirName);
-            store.setManagedMeta({
-              dir: dirName,
-              pluginName: validated.name,
-              installSource: 'local',
-              installSpec: localAbs,
-              installedAt: prev?.installedAt ?? now,
-              updatedAt: now,
-              version: validated.version,
-              catalogId: req.catalogPlugin?.id ?? prev?.catalogId,
-            });
-            clearInstalledPluginCache();
             store.log('install', true, dirName, `linked local ${localAbs}`);
             return {
               dir: dirName,
@@ -790,6 +956,9 @@ export async function installPlugin(
           },
         });
         verifyExtractedTree(preparedDir);
+        archiveSha256 = computeDirectoryContentDigest(preparedDir, {
+          excludeTopDirs: new Set(['.git']),
+        });
       } else {
         throw new Error('Local install path must be a directory or .tgz/.tar.gz archive');
       }
@@ -926,23 +1095,35 @@ export async function installPlugin(
         registriesToTry.push(null);
       }
 
-      // Install production dependencies using a clean minimal package.json (stripping devDependencies)
-      // and stashing any bundled lockfile to avoid `@npmcli/arborist` `#loadPeerSet` `edgesOut` crashes.
+      // Install production dependencies using a clean minimal package.json (stripping devDependencies,
+      // validating dependency/override specifiers) and removing any bundled .npmrc / stashing lockfiles.
       const pkgJsonPath = path.join(preparedDir, 'package.json');
       const originalPkgJsonRaw = fs.existsSync(pkgJsonPath) ? fs.readFileSync(pkgJsonPath, 'utf8') : null;
       const stashedLocks: Array<{ orig: string; stash: string }> = [];
 
+      fs.mkdirSync(stagingRoot, { recursive: true });
+      const emptyNpmrcPath = path.join(stagingRoot, '.empty-npmrc');
+      fs.writeFileSync(emptyNpmrcPath, '', { mode: 0o600 });
+      const npmEnv = buildIsolatedNpmEnv(emptyNpmrcPath);
+
+      // Remove any bundled .npmrc files inside preparedDir before invoking npm
+      removeBundledNpmrcFiles(preparedDir);
+
       try {
         if (originalPkgJsonRaw !== null) {
+          let parsedPkg: unknown;
           try {
-            const parsedPkg = JSON.parse(originalPkgJsonRaw) as Record<string, unknown>;
-            if (parsedPkg && typeof parsedPkg === 'object' && !Array.isArray(parsedPkg)) {
-              const cleanPkg = buildCleanProdPackageJson(parsedPkg, allowScripts);
-              fs.writeFileSync(pkgJsonPath, `${JSON.stringify(cleanPkg, null, 2)}\n`, 'utf8');
-            }
-          } catch {
-            // Keep original package.json if unparseable
+            parsedPkg = parseJsonc(originalPkgJsonRaw);
+          } catch (parseErr) {
+            throw new Error(
+              `Malformed package.json in plugin bundle: ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+            );
           }
+          if (!parsedPkg || typeof parsedPkg !== 'object' || Array.isArray(parsedPkg)) {
+            throw new Error('package.json must be a JSON object');
+          }
+          const cleanPkg = buildCleanProdPackageJson(parsedPkg as Record<string, unknown>, allowScripts);
+          fs.writeFileSync(pkgJsonPath, `${JSON.stringify(cleanPkg, null, 2)}\n`, 'utf8');
         }
 
         for (const lockName of ['package-lock.json', 'npm-shrinkwrap.json']) {
@@ -960,6 +1141,7 @@ export async function installPlugin(
           const npmArgs = reg ? [...baseNpmArgs, `--registry=${reg}`] : [...baseNpmArgs];
           const installRes = await execNpm(npmExec.cmd, npmArgs, preparedDir, 180_000, {
             shell: npmExec.shell,
+            env: npmEnv,
           });
           lastInstallRes = installRes;
           if (installRes.ok) break;
@@ -1063,13 +1245,15 @@ export async function installPlugin(
               await renameWithRetryAsync(backupPath, finalTargetPath, req.fsOps);
               backupPath = null;
             } catch {
-              // best effort rollback
+              // preserve backupPath for manual recovery
             }
           }
           throw swapErr;
         }
+      }
 
-        if (backupPath && existingIsRealDir && pathExistsOrSymlink(backupPath)) {
+      try {
+        if (replaceMode !== 'in-place' && backupPath && existingIsRealDir && pathExistsOrSymlink(backupPath)) {
           preservedFiles = restorePreservedFilesFromBackup({
             backupDir: backupPath,
             targetDir: finalTargetPath,
@@ -1079,31 +1263,64 @@ export async function installPlugin(
           });
         }
 
-        if (backupPath && pathExistsOrSymlink(backupPath)) {
-          await removePathBestEffort(backupPath, req.fsOps);
-          backupPath = null;
+        saveInstalledManifest(store.dataDir, dirName, newPackageFiles, newAllFiles);
+
+        const now = new Date().toISOString();
+        const prev = store.getManagedMeta(dirName);
+        store.setManagedMeta({
+          dir: dirName,
+          pluginName: validated.name,
+          installSource: sourceKind,
+          installSpec: spec,
+          npm: sourceKind === 'npm' ? npmName : undefined,
+          github: githubSlug,
+          tarball: tarballUrl,
+          installedAt: prev?.installedAt ?? now,
+          updatedAt: now,
+          version: validated.version ?? resolvedVersion,
+          catalogId: req.catalogPlugin?.id ?? prev?.catalogId,
+        });
+        store.clearDismissedUpdate(dirName);
+        clearInstalledPluginCache();
+        commitDone = true;
+      } catch (postSwapErr) {
+        // Roll back newly swapped targetDir -> restore original backupPath cleanly
+        if (replaceMode !== 'in-place') {
+          if (backupPath && pathExistsOrSymlink(backupPath)) {
+            try {
+              fs.mkdirSync(stagingRoot, { recursive: true });
+              const failedSwapPath = path.join(stagingRoot, `rollback-new-${randomBytes(4).toString('hex')}`);
+              if (pathExistsOrSymlink(finalTargetPath)) {
+                await renameWithRetryAsync(finalTargetPath, failedSwapPath, req.fsOps);
+              }
+              if (!pathExistsOrSymlink(finalTargetPath)) {
+                await renameWithRetryAsync(backupPath, finalTargetPath, req.fsOps);
+                backupPath = null;
+              }
+            } catch {
+              // Keep backupPath intact on disk — never delete uncommitted backup!
+            }
+          } else if (!hadExisting && pathExistsOrSymlink(finalTargetPath)) {
+            try {
+              fs.mkdirSync(stagingRoot, { recursive: true });
+              await renameWithRetryAsync(
+                finalTargetPath,
+                path.join(stagingRoot, `rollback-fresh-${randomBytes(4).toString('hex')}`),
+                req.fsOps,
+              );
+            } catch {
+              // best effort cleanup of uncommitted fresh install
+            }
+          }
         }
+        throw postSwapErr;
       }
 
-      saveInstalledManifest(store.dataDir, dirName, newPackageFiles, newAllFiles);
+      if (replaceMode !== 'in-place' && backupPath && pathExistsOrSymlink(backupPath)) {
+        await removePathBestEffort(backupPath, req.fsOps);
+        backupPath = null;
+      }
 
-      const now = new Date().toISOString();
-      const prev = store.getManagedMeta(dirName);
-      store.setManagedMeta({
-        dir: dirName,
-        pluginName: validated.name,
-        installSource: sourceKind,
-        installSpec: spec,
-        npm: sourceKind === 'npm' ? npmName : undefined,
-        github: githubSlug,
-        tarball: tarballUrl,
-        installedAt: prev?.installedAt ?? now,
-        updatedAt: now,
-        version: validated.version ?? resolvedVersion,
-        catalogId: req.catalogPlugin?.id ?? prev?.catalogId,
-      });
-      store.clearDismissedUpdate(dirName);
-      clearInstalledPluginCache();
       const preservedNote = preservedFiles.length > 0 ? `, preserved=${preservedFiles.length}` : '';
       store.log(
         'install',
@@ -1139,11 +1356,13 @@ export async function installPlugin(
       }
     }
     if (backupPath && pathExistsOrSymlink(backupPath)) {
-      if (finalTargetPath && !pathExistsOrSymlink(finalTargetPath)) {
-        try {
-          fs.renameSync(backupPath, finalTargetPath);
-        } catch {
-          // best effort rollback
+      if (!commitDone) {
+        if (finalTargetPath && !pathExistsOrSymlink(finalTargetPath)) {
+          try {
+            fs.renameSync(backupPath, finalTargetPath);
+          } catch {
+            // Preserve uncommitted backup on disk for recovery
+          }
         }
       } else {
         try {
@@ -1160,8 +1379,13 @@ export async function uninstallPlugin(
   store: MarketStore,
   dir: string,
 ): Promise<{ dir: string; removedPath: string }> {
+  if (isSelfPluginName(dir)) {
+    throw new Error(
+      'Refusing to uninstall agy-market from inside itself; use CLI `agy-market uninstall` or Antigravity Customizations.',
+    );
+  }
   const cleanDir = sanitizeDirName(dir);
-  if (cleanDir.toLowerCase() === 'agy-market') {
+  if (isSelfPluginName(cleanDir)) {
     throw new Error(
       'Refusing to uninstall agy-market from inside itself; use CLI `agy-market uninstall` or Antigravity Customizations.',
     );
@@ -1216,7 +1440,7 @@ export async function checkPluginUpdates(
   installed: InstalledPlugin[],
   opts?: { fetchImpl?: typeof fetch },
 ): Promise<UpdateCheckItem[]> {
-  const state = store.getState();
+  const state = store.getStateReadonly();
   const settings = state.settings;
   let npmRegistryInfo: { registry: string; isCustom: boolean } | null = null;
   try {
@@ -1274,6 +1498,12 @@ export async function checkPluginUpdates(
               });
               return;
             }
+          } else {
+            try {
+              await res.body?.cancel();
+            } catch {
+              // ignore
+            }
           }
         } catch {
           // try next candidate registry or fallback to github below
@@ -1304,6 +1534,12 @@ export async function checkPluginUpdates(
               changelogUrl: rel.html_url ?? `https://github.com/${plugin.github}/releases`,
               installSpec: `${plugin.github}#${rel.tag_name}`,
             });
+          }
+        } else {
+          try {
+            await res.body?.cancel();
+          } catch {
+            // ignore
           }
         }
       } catch {

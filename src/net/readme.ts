@@ -134,14 +134,40 @@ interface ReadmesSnapshot {
   readmes?: Record<string, { zh?: string; en?: string; screenshots?: string[]; branch?: string; fetchedAt?: string }>;
 }
 
+const MAX_SNAPSHOT_FILE_CACHE = 8;
+const readmeSnapshotFileCache = new Map<string, { mtimeMs: number; size: number; doc: ReadmesSnapshot }>();
+
+function readMemoizedReadmeSnapshot(snapshotPath: string): ReadmesSnapshot | null {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(snapshotPath);
+  } catch {
+    readmeSnapshotFileCache.delete(snapshotPath);
+    return null;
+  }
+  const hit = readmeSnapshotFileCache.get(snapshotPath);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    return hit.doc;
+  }
+  const doc = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as ReadmesSnapshot;
+  if (readmeSnapshotFileCache.has(snapshotPath)) readmeSnapshotFileCache.delete(snapshotPath);
+  readmeSnapshotFileCache.set(snapshotPath, { mtimeMs: st.mtimeMs, size: st.size, doc });
+  while (readmeSnapshotFileCache.size > MAX_SNAPSHOT_FILE_CACHE) {
+    const oldest = readmeSnapshotFileCache.keys().next().value;
+    if (oldest === undefined) break;
+    readmeSnapshotFileCache.delete(oldest);
+  }
+  return doc;
+}
+
 function loadLocalReadmeSnapshot(
   pluginName: string,
   locale: Locale,
   snapshotPath = path.join(PKG_ROOT, 'data', 'readmes-snapshot.json'),
 ): PluginReadmeResult | null {
-  if (!fs.existsSync(snapshotPath)) return null;
   try {
-    const doc = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as ReadmesSnapshot;
+    const doc = readMemoizedReadmeSnapshot(snapshotPath);
+    if (!doc) return null;
     const entry = doc?.readmes?.[pluginName] ?? doc?.readmes?.[pluginName.toLowerCase()];
     if (!entry) return null;
     const md = (locale === 'zh' ? entry.zh || entry.en : entry.en || entry.zh) ?? '';
@@ -160,6 +186,7 @@ function loadLocalReadmeSnapshot(
 
 export function clearReadmeCache(): void {
   readmeCache.clear();
+  readmeSnapshotFileCache.clear();
 }
 
 export async function fetchPluginReadme(opts: {

@@ -518,13 +518,21 @@ describe('v1.1.0 Static Scanner Upgrades', () => {
     expect(res.evidence?.some((e) => e.file === 'hooks.json')).toBe(true);
     expect(res.evidence?.some((e) => e.file === 'package.json')).toBe(true);
 
-    // Oversized (>256KB) file with hidden tail payload is sampled and flagged truncated
+    // >256KB but <=4 MiB file is fully scanned in one pass (truncated is not set) and detects tail payload
     const bigDir = makeTempDir('agy-scan-big-');
     const filler = '// safe comment line\n'.repeat(16_000); // >320 KB
     fs.writeFileSync(path.join(bigDir, 'bundle.js'), `${filler}\nconst fn = Function("return 1");\n`);
     const bigRes = scanPluginDirectory(bigDir);
-    expect(bigRes.truncated).toBe(true);
+    expect(bigRes.truncated).toBeUndefined();
     expect(bigRes.capabilities).toContain('dynamic-code');
+
+    // Truly oversized (>4 MiB) file is head/mid/tail sampled, flagged truncated, and still detects tail payload
+    const hugeDir = makeTempDir('agy-scan-huge-');
+    const hugeFiller = '// safe comment line!\n'.repeat(210_000); // ~4.6 MiB
+    fs.writeFileSync(path.join(hugeDir, 'huge.js'), `${hugeFiller}\nconst fn = Function("return 1");\n`);
+    const hugeRes = scanPluginDirectory(hugeDir);
+    expect(hugeRes.truncated).toBe(true);
+    expect(hugeRes.capabilities).toContain('dynamic-code');
   });
 });
 

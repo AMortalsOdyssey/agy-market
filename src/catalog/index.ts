@@ -83,6 +83,14 @@ function normalizeLocalized(raw: unknown, fallback = ''): LocalizedText {
   return { zh: fallback, en: fallback };
 }
 
+const FORBIDDEN_CATEGORY_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+
+function safeHttpsUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return /^https:\/\//i.test(trimmed) ? trimmed : undefined;
+}
+
 function normalizeCategories(raw: unknown): string[] {
   const arr = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : [];
   const out: string[] = [];
@@ -90,7 +98,7 @@ function normalizeCategories(raw: unknown): string[] {
   for (const item of arr) {
     if (typeof item !== 'string') continue;
     const slug = item.trim().toLowerCase();
-    if (!slug || seen.has(slug)) continue;
+    if (!slug || FORBIDDEN_CATEGORY_KEYS.has(slug) || seen.has(slug)) continue;
     seen.add(slug);
     out.push(slug);
   }
@@ -162,9 +170,9 @@ export function parseExternalCatalogEntry(
     version: typeof obj.version === 'string' ? obj.version.trim() : null,
     stars: typeof obj.stars === 'number' && Number.isFinite(obj.stars) ? obj.stars : null,
     downloads: typeof obj.downloads === 'number' && Number.isFinite(obj.downloads) ? obj.downloads : null,
-    icon: typeof obj.icon === 'string' && /^https:\/\//.test(obj.icon) ? obj.icon : null,
+    icon: typeof obj.icon === 'string' && /^https:\/\//i.test(obj.icon) ? obj.icon : null,
     screenshots: Array.isArray(obj.screenshots)
-      ? obj.screenshots.filter((s): s is string => typeof s === 'string' && /^https:\/\//.test(s))
+      ? obj.screenshots.filter((s): s is string => typeof s === 'string' && /^https:\/\//i.test(s))
       : undefined,
     keywords: Array.isArray(obj.keywords)
       ? obj.keywords.filter((k): k is string => typeof k === 'string' && k.trim() !== '')
@@ -300,15 +308,19 @@ async function fetchNpmDiscovery(
           continue;
         }
         const desc = (pkg.description ?? pkg.name).trim();
-        const repoUrl = pkg.links?.repository ?? pkg.links?.homepage ?? pkg.links?.npm ?? `https://www.npmjs.com/package/${pkg.name}`;
-        const github = extractGithubSlug(pkg.links?.repository);
+        const safeRepoLink = safeHttpsUrl(pkg.links?.repository);
+        const safeHomepageLink = safeHttpsUrl(pkg.links?.homepage);
+        const safeNpmLink = safeHttpsUrl(pkg.links?.npm);
+        const repoUrl =
+          safeRepoLink ?? safeHomepageLink ?? safeNpmLink ?? `https://www.npmjs.com/package/${pkg.name}`;
+        const github = extractGithubSlug(safeRepoLink ?? pkg.links?.repository);
         discovered.set(pkg.name, {
           id: pkg.name,
           name: pkg.name,
           displayName: pkg.name,
           owner: pkg.publisher?.username ?? (github ? github.split('/')[0]! : 'npm'),
           url: repoUrl,
-          homepage: pkg.links?.homepage,
+          homepage: safeHomepageLink,
           categories: guessCategoriesFromKeywords(kw, desc),
           description: { zh: desc, en: desc },
           npm: pkg.name,
@@ -457,7 +469,9 @@ async function loadExtraCatalog(
     const rawCats = (rawJson as { categories?: unknown }).categories;
     if (rawCats && typeof rawCats === 'object' && !Array.isArray(rawCats)) {
       for (const [k, v] of Object.entries(rawCats as Record<string, unknown>)) {
-        extraCats[k.toLowerCase()] = normalizeLocalized(v, k);
+        const key = k.toLowerCase();
+        if (FORBIDDEN_CATEGORY_KEYS.has(key)) continue;
+        extraCats[key] = normalizeLocalized(v, k);
       }
     }
   }
@@ -547,7 +561,9 @@ function parseCatalogDocument(
     const rawCats = rec.categories;
     if (rawCats && typeof rawCats === 'object' && !Array.isArray(rawCats)) {
       for (const [k, v] of Object.entries(rawCats as Record<string, unknown>)) {
-        categories[k.toLowerCase()] = normalizeLocalized(v, k);
+        const key = k.toLowerCase();
+        if (FORBIDDEN_CATEGORY_KEYS.has(key)) continue;
+        categories[key] = normalizeLocalized(v, k);
       }
     }
     const rawTs = typeof rec.generatedAt === 'string' && rec.generatedAt.trim()
@@ -978,12 +994,14 @@ export class CatalogService {
         }
       }
 
-      // 4. User-added catalogs (remote HTTPS or local JSON files)
-      for (const cfg of userCatalogs) {
-        if (skipNetwork && cfg.url) continue;
-        const res = await loadExtraCatalog(cfg);
+      // 4. User-added catalogs (remote HTTPS or local JSON files — fetched concurrently, merged in declared order)
+      const activeUserCatalogs = userCatalogs.filter((cfg) => !(skipNetwork && cfg.url));
+      const extraResults = await Promise.all(activeUserCatalogs.map((cfg) => loadExtraCatalog(cfg)));
+      for (const res of extraResults) {
         sources.push(res.status);
-        Object.assign(categories, res.categories);
+        for (const [k, v] of Object.entries(res.categories)) {
+          if (!FORBIDDEN_CATEGORY_KEYS.has(k)) categories[k] = v;
+        }
         for (const item of res.plugins) {
           // User catalogs take precedence for matching names so private/org overrides work cleanly
           merged.set(item.name.toLowerCase(), item);

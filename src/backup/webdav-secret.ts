@@ -101,7 +101,8 @@ export function readWebdavSecret(dataDir: string): RememberedWebdavSecret | null
 }
 
 /**
- * Safe metadata view for UI / model responses — NEVER exposes password or header values.
+ * Safe metadata view for UI / model responses — NEVER exposes password or header values
+ * and avoids AES-GCM decryption on v2 envelopes (fast on every `getSnapshot()`).
  */
 export function readWebdavSecretMeta(dataDir: string): {
   remembered: boolean;
@@ -109,15 +110,48 @@ export function readWebdavSecretMeta(dataDir: string): {
   username?: string;
   headerNames?: string[];
 } {
-  const stored = readWebdavSecret(dataDir);
-  if (!stored) return { remembered: false };
-  const headerNames = stored.headers ? Object.keys(stored.headers) : [];
-  return {
-    remembered: true,
-    url: stored.url,
-    username: stored.username,
-    ...(headerNames.length > 0 ? { headerNames } : {}),
-  };
+  const filePath = webdavSecretPath(dataDir);
+  if (!fs.existsSync(filePath)) return { remembered: false };
+  try {
+    const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+    if (typeof raw.url !== 'string' || raw.url.trim() === '' || typeof raw.username !== 'string') {
+      return { remembered: false };
+    }
+    const url = raw.url.trim();
+    const username = raw.username;
+    const hasPassword =
+      isSecretEnvelope(raw.password) || (typeof raw.password === 'string' && raw.password !== '');
+
+    const headerNames: string[] = [];
+    if (raw.headers && typeof raw.headers === 'object' && !Array.isArray(raw.headers)) {
+      const seenLower = new Map<string, number>();
+      for (const [rawKey, rawVal] of Object.entries(raw.headers as Record<string, unknown>)) {
+        const key = rawKey.trim();
+        if (!key) continue;
+        const validVal =
+          isSecretEnvelope(rawVal) || (typeof rawVal === 'string' && rawVal.trim() !== '');
+        if (!validVal) continue;
+        const lower = key.toLowerCase();
+        const prevIdx = seenLower.get(lower);
+        if (prevIdx !== undefined) {
+          headerNames[prevIdx] = key;
+        } else {
+          seenLower.set(lower, headerNames.length);
+          headerNames.push(key);
+        }
+      }
+    }
+
+    if (!hasPassword && headerNames.length === 0) return { remembered: false };
+    return {
+      remembered: true,
+      url,
+      username,
+      ...(headerNames.length > 0 ? { headerNames } : {}),
+    };
+  } catch {
+    return { remembered: false };
+  }
 }
 
 /**

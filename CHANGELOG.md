@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [v1.2.4] - 2026-12-30
+
+### Security / 安全加固
+- **scanner**: scan and flag pre-bundled `node_modules/` instead of silently skipping them; parse `mcp_config.json`, `hooks.json`, `hooks/hooks.json`, and `package.json` with `parseJsonc` and fail closed on malformed manifests; fix 256 KiB comment-stripper window-boundary desync and mark `isTruncatedHighRiskScan` fail-closed whenever files or >4 MiB byte ranges are skipped; expand JS/MCP/shell detection (`process.getBuiltinModule`, `worker_threads` `{ eval: true }`, `Module._compile`/`createRequire`, `constructor.constructor`, dot-prefixed `execSync`, bulk `process.env` serialization, `npx`/`npm exec`/`pnpm dlx`/`yarn dlx`, `node -p`/`--eval`/`--import=data:`).
+- **installer,supply-chain**: isolate/stash bundled `.npmrc` and userconfig during `npm install` and validate `dependencies`/`optionalDependencies`/`overrides` against `file:`/`link:`/`git+`/unsafe URL specifiers; force `LC_ALL=C` / `LANG=C` for `tar` so non-English locales cannot disable pre-extraction size checks and reject truncated `tar` listing stdout (>10 MiB); block `.` / `..` / empty segments in GitHub `#ref`; preserve `backupPath` and roll back cleanly on post-swap `restorePreservedFilesFromBackup` collisions; replace glob regex compilation in `matchesPreservePattern` with a linear-time matcher (eliminating ReDoS); compute deterministic content digests for local directory TOCTOU confirmation.
+- **confirmations,redaction,ssrf**: prevent UI/custom-catalog red-line confirmation suppression when `requireConfirm` is `false`; bind `allowLifecycleScripts` in `updatePlugin` and pin confirmed `latestVersion` in `updateAll`; enforce early case-insensitive self-protection for `agy-market`; redact WebDAV secrets on fetch/JSON exceptions and in `setLastWebdavBackup`; block IPv6 6to4 (`2002::/16`) and Teredo (`2001::/32`) in `isPrivateIp`, cancel non-OK response streams on retry, and enforce `https://` on npm/inventory external URLs.
+
+### Bug Fixes, Performance & Shared Core / 问题修复、性能优化与底座升级
+- **kit,catalog**: upgrade `agy-plugin-kit` to `^1.2.5` and sync built-in catalog versions (`agy-dbtool` `1.2.3`, `agy-sshtool` `1.2.3`, `agy-market` `1.2.4`).
+- **perf**: parallelize custom `userCatalogs` fetches, avoid AES-GCM decryption in `readWebdavSecretMeta()`, reduce `structuredClone` overhead on internal readonly store lookups, bound `runtimeCache` with 128-entry LRU, and memoize local README/changelog snapshot JSON reads by `mtimeMs`.
+- **store,ui,docs**: validate `userCatalogs` and sanitize `presets` in snapshots and `loadState`, unify `previewRestore` vs `mergeBackupState` sanitization, allow `preserve`/`userFiles` in `plugin.json` diagnostics, guard malformed `mcpServers` arrays, fix `BackupPanel` WebDAV state sync / header clearing / auto-backup reset, return structured errors on failed `manage_groups`, route `app_organize(add_catalog)` through `service.addUserCatalog`, and sync `rules/AGENTS.md`, `skills/agy-market/SKILL.md`, and `SECURITY.md`.
+- **tests**: add `tests/v123-audit-fixes.spec.ts` (92 tests total).
+
+**Full Changelog**: https://github.com/Yawanaika/agy-market/compare/v1.2.3...v1.2.4
+
 ## [v1.2.3] - 2026-12-29
 
 ### Bug Fixes & Shared Core / 问题修复与底座升级

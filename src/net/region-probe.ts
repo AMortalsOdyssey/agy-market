@@ -1,4 +1,5 @@
 import type { RegionProbeResult } from '../types.js';
+import { USER_AGENT } from './http.js';
 
 interface ProbeCandidate {
   region: 'global' | 'cn';
@@ -37,7 +38,7 @@ export async function probeDownloadRegion(opts?: {
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'agy-market/1.0.0',
+        'User-Agent': USER_AGENT,
       },
     });
     if (!res.ok) {

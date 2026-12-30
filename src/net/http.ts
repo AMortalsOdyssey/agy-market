@@ -14,13 +14,14 @@ function readPkgVersion(): string {
   try {
     const pkgPath = path.resolve(__dirname, '../../package.json');
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '1.1.0';
+    return typeof pkg.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '1.2.4';
   } catch {
-    return '1.1.0';
+    return '1.2.4';
   }
 }
 
-export const USER_AGENT = `agy-market/${readPkgVersion()}`;
+export const PACKAGE_VERSION = readPkgVersion();
+export const USER_AGENT = `agy-market/${PACKAGE_VERSION}`;
 
 const CN_GITHUB_PROXIES = [
   'https://ghfast.top/',
@@ -222,10 +223,6 @@ export async function fetchWithTimeout(
     await validateUrl(url);
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  timer.unref?.();
-
   let currentUrl = url;
   const initialOrigin = new URL(url).origin;
   let method = (restInit.method ?? 'GET').toUpperCase();
@@ -234,6 +231,10 @@ export async function fetchWithTimeout(
     'User-Agent': USER_AGENT,
     ...normalizeHeadersRecord(rawHeaders),
   };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
 
   try {
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
@@ -384,6 +385,11 @@ export async function fetchGithubText(
         fetchImpl: opts?.fetchImpl,
       });
       if (!res.ok) {
+        try {
+          await res.body?.cancel();
+        } catch {
+          // ignore
+        }
         lastError = `HTTP ${res.status} (${url})`;
         continue;
       }
@@ -414,6 +420,11 @@ export async function fetchGithubBuffer(
     try {
       const res = await fetchWithTimeout(url, { timeoutMs: opts?.timeoutMs ?? 30_000, ssrfSafe: true });
       if (!res.ok) {
+        try {
+          await res.body?.cancel();
+        } catch {
+          // ignore
+        }
         lastError = `HTTP ${res.status}`;
         continue;
       }
@@ -528,6 +539,10 @@ export function isPrivateIp(rawIp: string): boolean {
     }
     // 100::/64 Discard-Only
     if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+    // 2002::/16 6to4 (deprecated tunneling mechanism embedding IPv4 addresses)
+    if (h[0] === 0x2002) return true;
+    // 2001::/32 Teredo tunneling
+    if (h[0] === 0x2001 && h[1] === 0x0000) return true;
     return false;
   }
   return true;

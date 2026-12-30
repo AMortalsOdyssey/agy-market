@@ -7,7 +7,7 @@
 - **Static Capability Disclosure**: Third-party plugins are statically scanned before installation for `shell`, `network`, `fs-read`, `fs-write`, `env`, `credentials`, `dynamic-code`, `hooks`, `mcp-server`, and `mcp-app`, highlighting high-privilege combinations.
 - **No Arbitrary Install Scripts**: Package installs default to `--ignore-scripts` (`allowLifecycleScripts: false`).
 - **Safe Archive Extraction**: Rejects path traversal (`..`), absolute paths, and unsafe symlinks, using atomic swap + rollback on failure.
-- **Human-in-the-Loop Guard**: Mutating agent tool actions (`install`, `update`, `uninstall`, `restore_backup`, `clean_orphans`, `rollback_snapshot`, `apply_preset`) require a one-time SHA-256 `NEEDS_CONFIRMATION` challenge.
+- **Human-in-the-Loop Guard**: Mutating agent tool actions (`install`, `update`, `update_all`, `uninstall`, `catalogs(add)`, `restore_backup`, `clean_orphans`, `rollback_snapshot`, `apply_preset`) require a one-time SHA-256 `NEEDS_CONFIRMATION` challenge.
 - **Credential Isolation & Redaction**:
   - WebDAV passwords and custom HTTP headers are stored strictly in `0600` `webdav-secret.json` bound to exact `(url, username)`, never exported in backup JSON, and redacted from audit logs and errors.
   - WebDAV endpoints must be `https://` and pass anti-SSRF private-IP checks.

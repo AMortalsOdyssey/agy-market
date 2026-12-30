@@ -65,13 +65,38 @@ interface LoadedUpdatesSnapshotEntry {
   snapshotGeneratedAt?: string;
 }
 
+const MAX_UPDATES_SNAPSHOT_FILE_CACHE = 8;
+const updatesSnapshotFileCache = new Map<string, { mtimeMs: number; size: number; doc: UpdatesSnapshotFile }>();
+
+function readMemoizedUpdatesSnapshot(snapshotPath: string): UpdatesSnapshotFile | null {
+  let st: fs.Stats;
+  try {
+    st = fs.statSync(snapshotPath);
+  } catch {
+    updatesSnapshotFileCache.delete(snapshotPath);
+    return null;
+  }
+  const hit = updatesSnapshotFileCache.get(snapshotPath);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    return hit.doc;
+  }
+  const doc = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as UpdatesSnapshotFile;
+  if (updatesSnapshotFileCache.has(snapshotPath)) updatesSnapshotFileCache.delete(snapshotPath);
+  updatesSnapshotFileCache.set(snapshotPath, { mtimeMs: st.mtimeMs, size: st.size, doc });
+  while (updatesSnapshotFileCache.size > MAX_UPDATES_SNAPSHOT_FILE_CACHE) {
+    const oldest = updatesSnapshotFileCache.keys().next().value;
+    if (oldest === undefined) break;
+    updatesSnapshotFileCache.delete(oldest);
+  }
+  return doc;
+}
+
 function loadLocalUpdatesSnapshot(
   keyCandidates: string[],
   snapshotPath = path.join(PKG_ROOT, 'data', 'updates-snapshot.json'),
 ): LoadedUpdatesSnapshotEntry | null {
-  if (!fs.existsSync(snapshotPath)) return null;
   try {
-    const doc = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as UpdatesSnapshotFile;
+    const doc = readMemoizedUpdatesSnapshot(snapshotPath);
     if (!doc?.updates) return null;
     for (const k of keyCandidates) {
       if (!k) continue;
@@ -118,6 +143,7 @@ function isSnapshotReleaseFresh(
 
 export function clearChangelogCache(): void {
   changelogCache.clear();
+  updatesSnapshotFileCache.clear();
 }
 
 export async function fetchPluginChangelog(opts: {

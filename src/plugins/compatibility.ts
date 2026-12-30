@@ -15,7 +15,37 @@ interface ParsedVersion {
 }
 
 const RUNTIME_CACHE_TTL_MS = 60_000;
+const MAX_RUNTIME_CACHE_ENTRIES = 128;
 const runtimeCache = new Map<string, { available: boolean; resolvedPath?: string; expiresAt: number }>();
+
+function getRuntimeCached(
+  key: string,
+  now: number,
+): { available: boolean; resolvedPath?: string } | null {
+  const hit = runtimeCache.get(key);
+  if (!hit) return null;
+  if (now >= hit.expiresAt) {
+    runtimeCache.delete(key);
+    return null;
+  }
+  // Refresh LRU recency
+  runtimeCache.delete(key);
+  runtimeCache.set(key, hit);
+  return { available: hit.available, ...(hit.resolvedPath ? { resolvedPath: hit.resolvedPath } : {}) };
+}
+
+function setRuntimeCached(
+  key: string,
+  val: { available: boolean; resolvedPath?: string; expiresAt: number },
+): void {
+  if (runtimeCache.has(key)) runtimeCache.delete(key);
+  runtimeCache.set(key, val);
+  while (runtimeCache.size > MAX_RUNTIME_CACHE_ENTRIES) {
+    const oldest = runtimeCache.keys().next().value;
+    if (oldest === undefined) break;
+    runtimeCache.delete(oldest);
+  }
+}
 
 export function clearRuntimeCheckCache(): void {
   runtimeCache.clear();
@@ -158,9 +188,9 @@ export function resolveBinaryOnPath(
 
   const cacheKey = `${platform}::${envPath}::${cmd}`;
   const now = Date.now();
-  const cached = runtimeCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
-    return { available: cached.available, ...(cached.resolvedPath ? { resolvedPath: cached.resolvedPath } : {}) };
+  const cached = getRuntimeCached(cacheKey, now);
+  if (cached) {
+    return cached;
   }
 
   const delim = platform === 'win32' ? ';' : ':';
@@ -187,7 +217,7 @@ export function resolveBinaryOnPath(
             }
           }
           const result = { available: true, resolvedPath: candidate };
-          runtimeCache.set(cacheKey, { ...result, expiresAt: now + RUNTIME_CACHE_TTL_MS });
+          setRuntimeCached(cacheKey, { ...result, expiresAt: now + RUNTIME_CACHE_TTL_MS });
           return result;
         }
       } catch {
@@ -197,7 +227,7 @@ export function resolveBinaryOnPath(
   }
 
   const miss = { available: false };
-  runtimeCache.set(cacheKey, { ...miss, expiresAt: now + RUNTIME_CACHE_TTL_MS });
+  setRuntimeCached(cacheKey, { ...miss, expiresAt: now + RUNTIME_CACHE_TTL_MS });
   return miss;
 }
 
@@ -287,11 +317,19 @@ export function checkPluginDirectoryCompatibility(
   if (fs.existsSync(mcpPath)) {
     try {
       const mcp = parseJsonc(fs.readFileSync(mcpPath, 'utf8')) as {
-        mcpServers?: Record<string, { command?: unknown; url?: unknown; serverUrl?: unknown }>;
+        mcpServers?: unknown;
       };
-      const servers = mcp?.mcpServers ?? {};
+      const servers =
+        mcp &&
+        typeof mcp === 'object' &&
+        !Array.isArray(mcp) &&
+        mcp.mcpServers &&
+        typeof mcp.mcpServers === 'object' &&
+        !Array.isArray(mcp.mcpServers)
+          ? (mcp.mcpServers as Record<string, { command?: unknown; url?: unknown; serverUrl?: unknown }>)
+          : {};
       for (const [srvName, cfg] of Object.entries(servers)) {
-        if (!cfg || typeof cfg !== 'object') continue;
+        if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
         if (typeof cfg.command !== 'string' || !cfg.command.trim()) continue;
         const rawCmd = cfg.command.trim().replace(/\$\{PLUGIN_ROOT\}/g, pluginDir);
         if (seenCommands.has(rawCmd)) continue;

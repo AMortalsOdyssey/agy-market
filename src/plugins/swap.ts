@@ -129,6 +129,72 @@ export function isSafePreservePattern(raw: string): boolean {
   return true;
 }
 
+type GlobToken = { kind: 'globstar' } | { kind: 'star' } | { kind: 'qmark' } | { kind: 'lit'; ch: string };
+
+/**
+ * Iterative NFA/DP glob matcher supporting `**` (any chars incl. `/`), `*` (any chars excl. `/`),
+ * and `?` (single char excl. `/`). Guaranteed O(patternLen * textLen) time — zero ReDoS risk.
+ */
+function matchGlobLinear(targetLower: string, patternLower: string): boolean {
+  const tokens: GlobToken[] = [];
+  for (let i = 0; i < patternLower.length; i += 1) {
+    const ch = patternLower[i]!;
+    if (ch === '*') {
+      if (patternLower[i + 1] === '*') {
+        while (patternLower[i + 1] === '*') i += 1;
+        if (tokens.length === 0 || tokens[tokens.length - 1]!.kind !== 'globstar') {
+          tokens.push({ kind: 'globstar' });
+        }
+      } else if (tokens.length === 0 || (tokens[tokens.length - 1]!.kind !== 'star' && tokens[tokens.length - 1]!.kind !== 'globstar')) {
+        tokens.push({ kind: 'star' });
+      }
+    } else if (ch === '?') {
+      tokens.push({ kind: 'qmark' });
+    } else {
+      tokens.push({ kind: 'lit', ch });
+    }
+  }
+
+  const m = tokens.length;
+  let dp = new Uint8Array(m + 1);
+  let next = new Uint8Array(m + 1);
+  dp[0] = 1;
+  for (let j = 0; j < m; j += 1) {
+    const kind = tokens[j]!.kind;
+    if (kind === 'star' || kind === 'globstar') {
+      dp[j + 1] = dp[j]!;
+    }
+  }
+
+  for (let i = 0; i < targetLower.length; i += 1) {
+    const ch = targetLower[i]!;
+    next.fill(0);
+    for (let j = 0; j < m; j += 1) {
+      const tok = tokens[j]!;
+      if (tok.kind === 'globstar') {
+        if (next[j] === 1 || dp[j] === 1 || dp[j + 1] === 1) {
+          next[j + 1] = 1;
+        }
+      } else if (tok.kind === 'star') {
+        if (next[j] === 1 || (ch !== '/' && (dp[j] === 1 || dp[j + 1] === 1))) {
+          next[j + 1] = 1;
+        }
+      } else if (tok.kind === 'qmark') {
+        if (ch !== '/' && dp[j] === 1) {
+          next[j + 1] = 1;
+        }
+      } else if (ch === tok.ch && dp[j] === 1) {
+        next[j + 1] = 1;
+      }
+    }
+    const tmp = dp;
+    dp = next;
+    next = tmp;
+  }
+
+  return dp[m] === 1;
+}
+
 export function matchesPreservePattern(relPosix: string, rawPattern: string): boolean {
   const rel = normalizeRelPosix(relPosix);
   const pat = rawPattern.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
@@ -146,17 +212,9 @@ export function matchesPreservePattern(relPosix: string, rawPattern: string): bo
     return relLower === prefix || relLower.startsWith(`${prefix}/`);
   }
 
-  // Build bounded glob regex without backtracking hazards
   const hasSlash = pat.includes('/');
   const target = hasSlash ? rel : path.posix.basename(rel);
-  const escaped = pat
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*/g, '::GLOBSTAR::')
-    .replace(/\*/g, '[^/]*')
-    .replace(/\?/g, '[^/]')
-    .replace(/::GLOBSTAR::/g, '.*');
-  const re = new RegExp(`^${escaped}$`, 'i');
-  if (re.test(target)) return true;
+  if (matchGlobLinear(target.toLowerCase(), pat.toLowerCase())) return true;
 
   // Allow plain directory path without trailing slash (e.g. "user-data" matching "user-data/foo.json")
   if (!pat.includes('*') && !pat.includes('?')) {
@@ -414,12 +472,17 @@ function assertSafeDestPathNoSymlinks(rootDir: string, relPosix: string): string
   }
   const realRoot = fs.realpathSync(rootDir);
   let cur = realRoot;
-  for (const seg of parts) {
-    cur = path.join(cur, seg);
+  for (let i = 0; i < parts.length; i += 1) {
+    cur = path.join(cur, parts[i]!);
     try {
       const st = fs.lstatSync(cur);
       if (st.isSymbolicLink()) {
         throw new Error(`Refusing to write through symlink inside plugin directory: ${relPosix}`);
+      }
+      if (i < parts.length - 1 && !st.isDirectory()) {
+        throw new Error(
+          `Cannot write "${relPosix}": ancestor path collides with a non-directory entry in the target directory`,
+        );
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
@@ -471,6 +534,36 @@ export function restorePreservedFilesFromBackup(opts: {
 
     const srcFile = path.join(backupDir, ...rel.split('/'));
     const destFile = assertSafeDestPathNoSymlinks(targetDir, rel);
+
+    // Non-destructively detect file-vs-directory collisions before touching targetDir
+    const relParts = normalizeRelPosix(rel).split('/').filter(Boolean);
+    const realTarget = fs.realpathSync(targetDir);
+    let ancestor = realTarget;
+    for (let i = 0; i < relParts.length - 1; i += 1) {
+      ancestor = path.join(ancestor, relParts[i]!);
+      try {
+        const st = fs.lstatSync(ancestor);
+        if (!st.isDirectory()) {
+          throw new Error(
+            `Cannot restore preserved file "${rel}": ancestor path collides with a non-directory entry in the new bundle`,
+          );
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') break;
+        throw err;
+      }
+    }
+    try {
+      const destStat = fs.lstatSync(destFile);
+      if (!destStat.isFile()) {
+        throw new Error(
+          `Cannot restore preserved file "${rel}": destination collides with a directory or special entry in the new bundle`,
+        );
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+    }
+
     fs.mkdirSync(path.dirname(destFile), { recursive: true });
     fs.copyFileSync(srcFile, destFile);
     preserved.push(rel);
@@ -789,10 +882,106 @@ export function resolveNpmInvocation(opts?: {
   };
 }
 
+const FORBIDDEN_DEP_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
+const VALID_NPM_PKG_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
+const SAFE_SEMVER_OR_TAG_RE = /^[0-9A-Za-z.*^~><=|+_\-\s]+$/;
+
+/**
+ * Validate a single npm dependency specifier from `dependencies`, `optionalDependencies`, or `overrides`.
+ * Rejects local filesystem (`file:`, `link:`, `portal:`, `workspace:`, `patch:`), VCS (`git+`, `git:`,
+ * `ssh:`, `github:`, `owner/repo`), and raw HTTP/HTTPS URLs; allows standard semver ranges, dist-tags,
+ * `npm:<pkg>[@<range>]` aliases with valid package names, and `$pkg` override references.
+ */
+export function validateDependencySpecifier(
+  pkgName: string,
+  rawSpec: unknown,
+  opts?: { allowOverrideRef?: boolean },
+): string {
+  if (typeof rawSpec !== 'string') {
+    throw new Error(`Unsafe dependency specifier for "${pkgName}": expected a version string`);
+  }
+  const spec = rawSpec.trim();
+  if (!spec || spec.length > 256 || /[\0\r\n]/.test(spec)) {
+    throw new Error(`Unsafe dependency specifier for "${pkgName}": empty or contains control characters`);
+  }
+
+  // Allow npm override reference syntax like "$react" or "$@scope/pkg" inside overrides
+  if (opts?.allowOverrideRef && spec.startsWith('$')) {
+    const refPkg = spec.slice(1).trim();
+    if (VALID_NPM_PKG_NAME_RE.test(refPkg)) {
+      return spec;
+    }
+    throw new Error(`Unsafe override reference "${spec}" for "${pkgName}"`);
+  }
+
+  // Allow `npm:<pkg>[@<range>]` aliases only when the target package name and range are both safe
+  if (/^npm:/i.test(spec)) {
+    const rest = spec.slice(4).trim();
+    if (!rest) {
+      throw new Error(`Unsafe npm alias specifier "${spec}" for "${pkgName}"`);
+    }
+    const atIdx = rest.startsWith('@') ? rest.indexOf('@', 1) : rest.indexOf('@');
+    const aliasPkg = atIdx === -1 ? rest : rest.slice(0, atIdx);
+    const aliasRange = atIdx === -1 ? '' : rest.slice(atIdx + 1).trim();
+    if (!VALID_NPM_PKG_NAME_RE.test(aliasPkg)) {
+      throw new Error(`Unsafe npm alias package name "${aliasPkg}" in "${pkgName}"`);
+    }
+    if (aliasRange && (!SAFE_SEMVER_OR_TAG_RE.test(aliasRange) || aliasRange.length > 128)) {
+      throw new Error(`Unsafe npm alias version range "${aliasRange}" in "${pkgName}"`);
+    }
+    return spec;
+  }
+
+  // Reject any protocol/URL (`file:`, `link:`, `git+`, `ssh:`, `http:`, `https:`, etc.) or GitHub `owner/repo` shorthand
+  if (
+    /^(?:file|link|portal|workspace|patch|git(?:\+[a-z0-9.+-]+)?|ssh|https?|ftp|github|gitlab|bitbucket|gist):/i.test(
+      spec,
+    ) ||
+    spec.includes(':') ||
+    spec.includes('/') ||
+    spec.includes('\\') ||
+    !SAFE_SEMVER_OR_TAG_RE.test(spec) ||
+    spec.length > 128
+  ) {
+    throw new Error(
+      `Blocked unsafe dependency specifier "${spec}" for "${pkgName}" (only semver ranges, dist-tags, and npm: aliases are permitted)`,
+    );
+  }
+
+  return spec;
+}
+
+function validateDependencyRecord(
+  fieldName: string,
+  node: unknown,
+  allowNested: boolean,
+  depth = 0,
+): Record<string, unknown> {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) {
+    throw new Error(`Invalid package.json "${fieldName}": expected an object`);
+  }
+  if (depth > 12) {
+    throw new Error(`Invalid package.json "${fieldName}": nested overrides exceed maximum depth`);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (!k || FORBIDDEN_DEP_KEYS.has(k) || /[\0\r\n]/.test(k)) {
+      throw new Error(`Unsafe key "${k}" in package.json "${fieldName}"`);
+    }
+    if (allowNested && v && typeof v === 'object' && !Array.isArray(v)) {
+      out[k] = validateDependencyRecord(`${fieldName}.${k}`, v, true, depth + 1);
+    } else {
+      out[k] = validateDependencySpecifier(k, v, { allowOverrideRef: allowNested });
+    }
+  }
+  return out;
+}
+
 /**
  * Produce a clean minimal production `package.json` stripping `devDependencies` (and lifecycle scripts
  * unless `allowScripts` is true) to prevent `@npmcli/arborist` `#loadPeerSet` `edgesOut` crashes
  * when installing production dependencies in extracted plugin tarballs.
+ * Also strictly validates `dependencies`, `optionalDependencies`, and `overrides` specifiers.
  */
 export function buildCleanProdPackageJson(
   rawPkg: Record<string, unknown>,
@@ -816,7 +1005,13 @@ export function buildCleanProdPackageJson(
   const clean: Record<string, unknown> = {};
   for (const key of allowedKeys) {
     if (rawPkg[key] !== undefined) {
-      clean[key] = rawPkg[key];
+      if (key === 'dependencies' || key === 'optionalDependencies') {
+        clean[key] = validateDependencyRecord(key, rawPkg[key], false);
+      } else if (key === 'overrides') {
+        clean[key] = validateDependencyRecord(key, rawPkg[key], true);
+      } else {
+        clean[key] = rawPkg[key];
+      }
     }
   }
   if (allowScripts && rawPkg['scripts'] !== undefined) {

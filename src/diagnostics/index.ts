@@ -221,10 +221,23 @@ export function runDiagnostics(pluginsDir: string, installed: InstalledPlugin[])
     if (fs.existsSync(mcpPath)) {
       try {
         const mcpRaw = parseJsonc(fs.readFileSync(mcpPath, 'utf8')) as {
-          mcpServers?: Record<string, { command?: string; args?: unknown[] }>;
+          mcpServers?: unknown;
         };
-        const servers = mcpRaw?.mcpServers ?? {};
+        if (!mcpRaw || typeof mcpRaw !== 'object' || Array.isArray(mcpRaw)) {
+          throw new Error('mcp_config.json must be a JSON object');
+        }
+        if (
+          mcpRaw.mcpServers !== undefined &&
+          (typeof mcpRaw.mcpServers !== 'object' || mcpRaw.mcpServers === null || Array.isArray(mcpRaw.mcpServers))
+        ) {
+          throw new Error('mcp_config.json mcpServers must be a plain object');
+        }
+        const servers =
+          mcpRaw.mcpServers && typeof mcpRaw.mcpServers === 'object' && !Array.isArray(mcpRaw.mcpServers)
+            ? (mcpRaw.mcpServers as Record<string, { command?: string; args?: unknown[] }>)
+            : {};
         for (const [srvName, srvCfg] of Object.entries(servers)) {
+          if (!srvCfg || typeof srvCfg !== 'object' || Array.isArray(srvCfg)) continue;
           const namespaced = `${p.name}_${srvName}`.toLowerCase();
           const owners = mcpServerToPlugins.get(namespaced) ?? [];
           owners.push(p.dir);

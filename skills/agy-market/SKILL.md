@@ -17,13 +17,13 @@ Use the `agy-market_market` MCP server tools (`market_query` for read-only opera
    - `market_query(action: "list_installed")`, `market_query(action: "inspect", target: "<name>")`, `market_query(action: "compatibility", target: "<name>")`.
 3. **Install, update, and uninstall safely (via `market_manage`)**:
    - First inspect via `market_query(action: "inspect", target: "<name>")` to disclose capabilities and metadata.
-   - Call `market_manage(action: "install", source_kind: "catalog"|"npm"|"github"|"tarball"|"local", spec: "...")`.
-   - When `NEEDS_CONFIRMATION` is returned (including a secondary confirmation if post-extraction static scanning detects previously undisclosed capability red-lines), show the summary, install source, and capability/red-line risks to the user and only retry with `challenge_id` after explicit approval.
+   - Call `market_manage(action: "install" | "update" | "update_all" | "uninstall", ...)`.
+   - When `NEEDS_CONFIRMATION` is returned (including a secondary confirmation if post-extraction static scanning detects previously undisclosed capability red-lines, or for `install`, `update`, `update_all`, `uninstall`, `catalogs(add)`, `backup_restore`, `snapshots(rollback)`, `presets(apply)`, and `clean_orphans`), show the summary, install source, and capability/red-line risks to the user and only retry with `challenge_id` after explicit approval.
    - After installation, provide `[<name>](customization://<dir>)` so the user can verify or toggle the plugin in Antigravity Customizations.
 4. **Check updates & organize**:
-   - `market_query(action: "check_updates")` checks npm and GitHub releases across installed plugins (skipping private or local/github/tarball packages from public npm matching).
+   - `market_query(action: "check_updates")` checks npm and GitHub releases across installed plugins (skipping private or local/github/tarball packages from public npm matching); `market_manage(action: "update_all")` updates all pending plugins after confirmation (pinned to confirmed versions).
    - `market_query(action: "list_groups" | "list_favorites" | "list_catalogs" | "list_snapshots" | "list_presets")` reads organization state.
-   - `market_manage(action: "manage_groups" | "manage_favorites" | "set_note" | "catalogs" | "snapshots" | "presets" | "self_update")` mutates workspace state inside `${PLUGIN_DATA}`.
+   - `market_manage(action: "manage_groups" | "manage_favorites" | "set_note" | "catalogs" | "snapshots" | "presets" | "self_update")` mutates workspace state inside `${PLUGIN_DATA}` (`catalogs(add)` requires `NEEDS_CONFIRMATION`).
 5. **Diagnostics & backup**:
    - `market_query(action: "diagnose")` detects duplicate plugin names (which Antigravity silently drops), MCP server collisions, malformed manifests, invalid/symlink logo paths, missing build entrypoints, broken symlinks, and leftover staging directories — and produces an AI repair prompt.
    - `market_manage(action: "clean_orphans")` removes stale (>10 minutes) orphan staging directories after confirmation.

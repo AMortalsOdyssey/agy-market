@@ -1,5 +1,11 @@
 import { assertSafeRemoteHttpsUrl, fetchWithTimeout, readResponseBufferWithLimit } from '../net/http.js';
-import { MarketStore, MAX_USER_CATALOGS, redactText, validateUserCatalogCandidate } from '../store/index.js';
+import {
+  MarketStore,
+  MAX_USER_CATALOGS,
+  redactText,
+  sanitizeBackupState,
+  sanitizeUserCatalogs,
+} from '../store/index.js';
 import type {
   BackupRestorePreview,
   InstallSourceKind,
@@ -7,11 +13,9 @@ import type {
   LocalizedText,
   MarketBackup,
   MarketBackupPluginEntry,
-  UserCatalogConfig,
 } from '../types.js';
 
 const VALID_INSTALL_SOURCES = new Set<InstallSourceKind>(['catalog', 'npm', 'github', 'tarball', 'local']);
-const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
 export const BACKUP_FORMAT = 'agy-market-backup' as const;
 export const MAX_BACKUP_BYTES = 2 * 1024 * 1024;
@@ -22,7 +26,7 @@ export function exportBackup(
   installed: InstalledPlugin[],
   selectedDirs?: string[],
 ): MarketBackup {
-  const state = store.getState();
+  const state = store.getStateReadonly();
   const filterSet = selectedDirs && selectedDirs.length > 0 ? new Set(selectedDirs) : null;
   const plugins: MarketBackupPluginEntry[] = installed
     .filter((p) => !filterSet || filterSet.has(p.dir))
@@ -90,25 +94,12 @@ export function validateBackupDocument(raw: unknown): { ok: true; backup: Market
     });
   }
 
-  const st = obj.state && typeof obj.state === 'object' ? (obj.state as Record<string, unknown>) : {};
   const backup: MarketBackup = {
     format: BACKUP_FORMAT,
     version: 1,
     createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : new Date().toISOString(),
     plugins,
-    state: {
-      favorites: Array.isArray(st.favorites) ? st.favorites.filter((x): x is string => typeof x === 'string') : [],
-      groups: st.groups && typeof st.groups === 'object' && !Array.isArray(st.groups)
-        ? (st.groups as Record<string, string[]>)
-        : {},
-      groupOrder: Array.isArray(st.groupOrder)
-        ? st.groupOrder.filter((x): x is string => typeof x === 'string')
-        : [],
-      notes: st.notes && typeof st.notes === 'object' && !Array.isArray(st.notes)
-        ? (st.notes as Record<string, string>)
-        : {},
-      userCatalogs: Array.isArray(st.userCatalogs) ? (st.userCatalogs as UserCatalogConfig[]) : [],
-    },
+    state: sanitizeBackupState(obj.state),
   };
   return { ok: true, backup };
 }
@@ -133,7 +124,7 @@ export function previewRestore(
     };
   }
   const backup = checked.backup;
-  const curState = store.getState();
+  const curState = store.getStateReadonly();
   const installedSet = new Set(installed.map((p) => p.name.toLowerCase()));
   const installedDirs = new Set(installed.map((p) => p.dir.toLowerCase()));
 
@@ -148,38 +139,20 @@ export function previewRestore(
   }
 
   const newFavorites = backup.state.favorites.filter((f) => !curState.favorites.includes(f)).length;
-  const newGroups = Object.keys(backup.state.groups).filter(
-    (g) => !FORBIDDEN_RECORD_KEYS.has(g) && !Object.hasOwn(curState.groups, g),
-  ).length;
-  const newNotes = Object.keys(backup.state.notes).filter(
-    (d) => !FORBIDDEN_RECORD_KEYS.has(d) && !Object.hasOwn(curState.notes, d),
-  ).length;
+  const newGroups = Object.keys(backup.state.groups).filter((g) => !Object.hasOwn(curState.groups, g)).length;
+  const newNotes = Object.keys(backup.state.notes).filter((d) => !Object.hasOwn(curState.notes, d)).length;
 
   const existingCatIds = new Set(curState.userCatalogs.map((c) => c.id));
-  const addedCatalogs: Array<{ id: string; url?: string; file?: string; label?: LocalizedText }> = [];
   const remainingSlots = Math.max(0, MAX_USER_CATALOGS - curState.userCatalogs.length);
-  for (const cat of backup.state.userCatalogs) {
-    if (addedCatalogs.length >= remainingSlots) break;
-    if (!cat || typeof cat !== 'object' || typeof cat.id !== 'string') continue;
-    const validated = validateUserCatalogCandidate(
-      {
-        id: cat.id.trim().toLowerCase(),
-        url: cat.url,
-        file: cat.file,
-        label: cat.label,
-        enabled: cat.enabled,
-      },
-      existingCatIds,
-    );
-    if (!validated.ok) continue;
-    existingCatIds.add(validated.catalog.id);
-    addedCatalogs.push({
-      id: validated.catalog.id,
-      ...(validated.catalog.url ? { url: validated.catalog.url } : {}),
-      ...(validated.catalog.file ? { file: validated.catalog.file } : {}),
-      ...(validated.catalog.label ? { label: validated.catalog.label } : {}),
-    });
-  }
+  const validCatalogs = sanitizeUserCatalogs(backup.state.userCatalogs, existingCatIds, remainingSlots);
+  const addedCatalogs: Array<{ id: string; url?: string; file?: string; label?: LocalizedText }> = validCatalogs.map(
+    (c) => ({
+      id: c.id,
+      ...(c.url ? { url: c.url } : {}),
+      ...(c.file ? { file: c.file } : {}),
+      ...(c.label ? { label: c.label } : {}),
+    }),
+  );
 
   return {
     valid: true,
@@ -286,7 +259,7 @@ export function buildWebdavHeaders(opts: {
   return { ...headers, ...custom };
 }
 
-function webdavSecretsToRedact(opts: { password?: string; headers?: Record<string, string> }): string[] {
+export function webdavSecretsToRedact(opts: { password?: string; headers?: Record<string, string> }): string[] {
   const secrets: string[] = [];
   if (opts.password) secrets.push(opts.password);
   if (opts.headers) {
@@ -307,25 +280,30 @@ export async function pushBackupWebDav(
     fetchImpl?: typeof fetch;
   },
 ): Promise<{ ok: boolean; status: number }> {
-  const parsed = await assertSafeRemoteHttpsUrl(opts.url);
-  const reqHeaders = buildWebdavHeaders({
-    username: opts.username,
-    password: opts.password,
-    headers: opts.headers,
-    defaultContentType: 'application/json; charset=utf-8',
-  });
-  const res = await fetchWithTimeout(parsed.toString(), {
-    method: 'PUT',
-    headers: reqHeaders,
-    body: JSON.stringify(backup, null, 2),
-    timeoutMs: 20_000,
-    ssrfSafe: true,
-    fetchImpl: opts.fetchImpl,
-  });
-  if (!res.ok) {
-    throw new Error(redactText(`WebDAV upload failed (HTTP ${res.status})`, webdavSecretsToRedact(opts)));
+  const secrets = webdavSecretsToRedact(opts);
+  try {
+    const parsed = await assertSafeRemoteHttpsUrl(opts.url);
+    const reqHeaders = buildWebdavHeaders({
+      username: opts.username,
+      password: opts.password,
+      headers: opts.headers,
+      defaultContentType: 'application/json; charset=utf-8',
+    });
+    const res = await fetchWithTimeout(parsed.toString(), {
+      method: 'PUT',
+      headers: reqHeaders,
+      body: JSON.stringify(backup, null, 2),
+      timeoutMs: 20_000,
+      ssrfSafe: true,
+      fetchImpl: opts.fetchImpl,
+    });
+    if (!res.ok) {
+      throw new Error(`WebDAV upload failed (HTTP ${res.status})`);
+    }
+    return { ok: true, status: res.status };
+  } catch (err) {
+    throw new Error(redactText(err instanceof Error ? err.message : String(err), secrets));
   }
-  return { ok: true, status: res.status };
 }
 
 export async function pullBackupWebDav(opts: {
@@ -335,27 +313,32 @@ export async function pullBackupWebDav(opts: {
   headers?: Record<string, string>;
   fetchImpl?: typeof fetch;
 }): Promise<MarketBackup> {
-  const parsed = await assertSafeRemoteHttpsUrl(opts.url);
-  const reqHeaders = buildWebdavHeaders({
-    username: opts.username,
-    password: opts.password,
-    headers: opts.headers,
-  });
-  const res = await fetchWithTimeout(parsed.toString(), {
-    method: 'GET',
-    headers: reqHeaders,
-    timeoutMs: 20_000,
-    ssrfSafe: true,
-    fetchImpl: opts.fetchImpl,
-  });
-  if (!res.ok) {
-    throw new Error(redactText(`WebDAV download failed (HTTP ${res.status})`, webdavSecretsToRedact(opts)));
+  const secrets = webdavSecretsToRedact(opts);
+  try {
+    const parsed = await assertSafeRemoteHttpsUrl(opts.url);
+    const reqHeaders = buildWebdavHeaders({
+      username: opts.username,
+      password: opts.password,
+      headers: opts.headers,
+    });
+    const res = await fetchWithTimeout(parsed.toString(), {
+      method: 'GET',
+      headers: reqHeaders,
+      timeoutMs: 20_000,
+      ssrfSafe: true,
+      fetchImpl: opts.fetchImpl,
+    });
+    if (!res.ok) {
+      throw new Error(`WebDAV download failed (HTTP ${res.status})`);
+    }
+    const buf = await readResponseBufferWithLimit(res, MAX_BACKUP_BYTES);
+    const json = JSON.parse(buf.toString('utf8'));
+    const checked = validateBackupDocument(json);
+    if (!checked.ok) throw new Error(checked.error);
+    return checked.backup;
+  } catch (err) {
+    throw new Error(redactText(err instanceof Error ? err.message : String(err), secrets));
   }
-  const buf = await readResponseBufferWithLimit(res, MAX_BACKUP_BYTES);
-  const json = JSON.parse(buf.toString('utf8'));
-  const checked = validateBackupDocument(json);
-  if (!checked.ok) throw new Error(checked.error);
-  return checked.backup;
 }
 
 // --- Private GitHub Gist Sync (ALWAYS direct to api.github.com, never proxied) ---

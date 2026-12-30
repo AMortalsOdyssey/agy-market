@@ -431,6 +431,7 @@ Write actions:
             'webdav_push',
             'webdav_pull',
             'webdav_secret_clear',
+            'webdav_headers_clear',
             'gist_push',
             'gist_pull',
             'snapshot_list',
@@ -456,6 +457,7 @@ Write actions:
         username: { type: 'string' },
         password: { type: 'string' },
         headers: { type: 'object', additionalProperties: { type: 'string' } },
+        clearHeaders: { type: 'boolean' },
         remember: { type: 'boolean' },
         token: { type: 'string' },
         gistId: { type: 'string' },
@@ -871,20 +873,29 @@ export function createMarketMcpServer(service: MarketService): Server {
           case 'manage_groups': {
             const op = a.group_op ?? 'list';
             if (op === 'list') {
-              const st = service.store.getState();
+              const st = service.store.getStateReadonly();
               return okModelJson({ groups: st.groups, groupOrder: st.groupOrder });
             }
-            if (op === 'create') return okModelJson(service.store.createGroup(a.group_name ?? ''));
-            if (op === 'rename') {
-              return okModelJson(service.store.renameGroup(a.group_name ?? '', a.new_group_name ?? ''));
+            if (op === 'create') {
+              const res = service.store.createGroup(a.group_name ?? '');
+              return res.ok ? okModelJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed to create group');
             }
-            if (op === 'delete') return okModelJson(service.store.deleteGroup(a.group_name ?? ''));
+            if (op === 'rename') {
+              const res = service.store.renameGroup(a.group_name ?? '', a.new_group_name ?? '');
+              return res.ok ? okModelJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed to rename group');
+            }
+            if (op === 'delete') {
+              const res = service.store.deleteGroup(a.group_name ?? '');
+              return res.ok ? okModelJson(res) : errJson('NOT_FOUND', res.error ?? 'Group not found');
+            }
             if (op === 'assign') {
               const g = a.group_name && a.group_name.trim() ? a.group_name.trim() : null;
-              return okModelJson(service.store.assignPluginToGroup(a.target ?? '', g));
+              const res = service.store.assignPluginToGroup(a.target ?? '', g);
+              return res.ok ? okModelJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed to assign plugin');
             }
             if (op === 'set_members') {
-              return okModelJson(service.store.setGroupMembers(a.group_name ?? '', a.members ?? []));
+              const res = service.store.setGroupMembers(a.group_name ?? '', a.members ?? []);
+              return res.ok ? okModelJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed to set group members');
             }
             return errJson('INVALID_ARGUMENT', `Unknown group_op: ${String(op)}`);
           }
@@ -1211,13 +1222,15 @@ export function createMarketMcpServer(service: MarketService): Server {
           return res.ok ? okAppJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed');
         }
         if (op === 'add_catalog') {
-          const res = service.store.addUserCatalog({
-            id: typeof args.id === 'string' ? args.id : undefined,
-            url: typeof args.url === 'string' ? args.url : undefined,
-            file: typeof args.file === 'string' ? args.file : undefined,
-          });
-          service.catalog.invalidate();
-          return res.ok ? okAppJson(res) : errJson('INVALID_ARGUMENT', res.error ?? 'Failed');
+          const res = service.addUserCatalog(
+            {
+              id: typeof args.id === 'string' ? args.id : undefined,
+              url: typeof args.url === 'string' ? args.url : undefined,
+              file: typeof args.file === 'string' ? args.file : undefined,
+            },
+            { requireConfirm: false },
+          );
+          return okAppJson(res);
         }
         if (op === 'remove_catalog') {
           const res = service.store.removeUserCatalog(String(args.id ?? ''));
@@ -1253,6 +1266,7 @@ export function createMarketMcpServer(service: MarketService): Server {
             username: typeof args.username === 'string' ? args.username : undefined,
             password: typeof args.password === 'string' ? args.password : undefined,
             headers: customHeaders,
+            clearHeaders: args.clearHeaders === true,
             remember: args.remember === true,
             selectedDirs: Array.isArray(args.selectedDirs) ? args.selectedDirs.map(String) : undefined,
           });
@@ -1268,12 +1282,16 @@ export function createMarketMcpServer(service: MarketService): Server {
             username: typeof args.username === 'string' ? args.username : undefined,
             password: typeof args.password === 'string' ? args.password : undefined,
             headers: customHeaders,
+            clearHeaders: args.clearHeaders === true,
             remember: args.remember === true,
           });
           return okAppJson({ ...res, webdavStatus: service.getWebdavStatus() });
         }
         if (op === 'webdav_secret_clear') {
           return okAppJson({ webdavStatus: service.clearWebdavSecret() });
+        }
+        if (op === 'webdav_headers_clear') {
+          return okAppJson({ webdavStatus: service.clearWebdavHeaders() });
         }
         if (op === 'snapshot_list') {
           return okAppJson({ snapshots: service.listSnapshots() });
